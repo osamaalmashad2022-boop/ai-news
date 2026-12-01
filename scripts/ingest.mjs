@@ -326,19 +326,21 @@ async function fetchRecentArticles(history) {
 }
 
 // ─── Gemini Summarization (Batched + Model Fallbacks + Backoff) ─────
+// Ordered strictly from strongest/newest capability tier to fallbacks
 const FALLBACK_MODELS = [
+  // Tier 1: Flagship / Pro (الأقوى جودةً — يتخطاها تلقائياً لبقية الجلسة إذا لم تتوفر حصة)
+  'gemini-4-neon',
+  'gemini-pro-latest',
+  // Tier 2: Top Full Flash models (أحدث وأقوى نماذج Flash)
   'gemini-3.8-flash',
+  'gemini-flash-latest',
   'gemini-3.7-flash',
   'gemini-3.6-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-flash-lite-latest',
-  'gemini-3.1-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
 ];
 
-// Track models that have exhausted their quota for the current session to avoid wasting time
+const GEMINI_REQUEST_TIMEOUT_MS = 75000;
+
+// Track models that are quota-exhausted or deprecated for the current session
 const exhaustedModelsThisSession = new Set();
 
 function sanitizeTag(tag) {
@@ -350,7 +352,7 @@ function sanitizeTag(tag) {
 }
 
 async function callGeminiBatchWithFallback(ai, articlesBatch, responseSchema, existingToolNames = []) {
-  const MAX_RETRIES_PER_MODEL = 3;
+  const MAX_RETRIES_PER_MODEL = 4;
 
   const articlesPrompt = articlesBatch
     .map(
@@ -377,6 +379,9 @@ ${art.contentSnippet.slice(0, 1500)}
     }
 
     for (let attempt = 1; attempt <= MAX_RETRIES_PER_MODEL; attempt++) {
+      const controller = new AbortController();
+      const requestTimeout = setTimeout(() => controller.abort(), GEMINI_REQUEST_TIMEOUT_MS);
+
       try {
         log('info', `  🤖 محاولة التلخيص عبر ${model} (محاولة ${attempt}/${MAX_RETRIES_PER_MODEL})...`);
         const response = await ai.models.generateContent({
@@ -387,6 +392,8 @@ ${art.contentSnippet.slice(0, 1500)}
             responseMimeType: 'application/json',
             responseSchema,
             temperature: 0.2,
+            httpOptions: { timeout: GEMINI_REQUEST_TIMEOUT_MS },
+            abortSignal: controller.signal,
           },
         });
 
@@ -398,38 +405,75 @@ ${art.contentSnippet.slice(0, 1500)}
         };
       } catch (err) {
         const errMsg = err.message || '';
-        const isQuotaExhausted =
-          err.status === 429 &&
-          (errMsg.includes('Quota exceeded') ||
-           errMsg.includes('Free Tier') ||
-           errMsg.includes('RESOURCE_EXHAUSTED') ||
-           errMsg.includes('limit:') ||
-           errMsg.includes('retry in') ||
-           errMsg.includes('quota'));
 
-        if (isQuotaExhausted) {
-          log('warn', `  ⚠️ النموذج ${model} استنفد الحصة اليومية أو حد الطلبات (${errMsg.slice(0, 140)}...). الانتقال للنموذج البديل فوراً...`);
-          exhaustedModelsThisSession.add(model);
-          break; // Break retry loop immediately for this exhausted model
+        const isAuthError =
+          err.status === 401 ||
+          err.status === 403 ||
+          errMsg.includes('API key not valid') ||
+          errMsg.includes('UNAUTHENTICATED') ||
+          errMsg.includes('PERMISSION_DENIED');
+
+        if (isAuthError) {
+          const authErr = new Error(`خطأ مصادقة في مفتاح Gemini API (${err.status || 401}): ${errMsg.slice(0, 160)}`);
+          authErr.isFatalAuth = true;
+          throw authErr;
         }
 
+        const isModelNotFound =
+          err.status === 404 ||
+          errMsg.includes('NOT_FOUND') ||
+          errMsg.includes('no longer available');
+
+        if (isModelNotFound) {
+          log('warn', `  ⚠️ النموذج ${model} غير متاح (404). استبعاده للجلسة والانتقال للبديل...`);
+          exhaustedModelsThisSession.add(model);
+          break;
+        }
+
+        const isDailyOrZeroQuota =
+          err.status === 429 &&
+          (errMsg.includes('PerDay') ||
+           errMsg.includes('limit: 0') ||
+           errMsg.includes('per day') ||
+           /\bretry in\s+\d+h/i.test(errMsg));
+
+        if (isDailyOrZeroQuota) {
+          log('warn', `  ⚠️ النموذج ${model} استنفد الحصة اليومية أو غير متاح على الباقة (${errMsg.slice(0, 140)}...). الانتقال للنموذج البديل فوراً...`);
+          exhaustedModelsThisSession.add(model);
+          break; // Break retry loop immediately for daily/zero-quota model
+        }
+
+        const isRateLimit = err.status === 429;
         const isTransient =
+          isRateLimit ||
+          err.name === 'AbortError' ||
           err.status === 503 ||
+          err.status === 504 ||
           err.status === 500 ||
           errMsg.includes('503') ||
+          errMsg.includes('504') ||
           errMsg.includes('500') ||
+          errMsg.includes('aborted') ||
+          errMsg.includes('DEADLINE_EXCEEDED') ||
           errMsg.includes('demand') ||
           errMsg.includes('UNAVAILABLE') ||
           errMsg.includes('fetch failed');
 
         if (attempt < MAX_RETRIES_PER_MODEL && isTransient) {
-          const jitter = Math.random() * 1000;
-          const delay = Math.min(2000 * Math.pow(2, attempt - 1) + jitter, 10000);
-          log('warn', `  ⚠️ النموذج ${model} واجه خطأ مؤقت (${err.status || errMsg.slice(0, 100)}). إعادة المحاولة بعد ${Math.round(delay)}ms...`);
+          const retryMatch = errMsg.match(/retry in\s+([\d.]+)s/i);
+          const suggestedMs = retryMatch ? Math.ceil(parseFloat(retryMatch[1]) * 1000) + 1000 : 0;
+          const jitter = Math.random() * 1500;
+          const delay = isRateLimit && suggestedMs > 0
+            ? Math.min(suggestedMs, 65000)
+            : Math.min(4000 * Math.pow(2, attempt - 1) + jitter, 20000);
+          log('warn', `  ⚠️ النموذج ${model} مشغول أو واجه خطأ مؤقت (${err.status || err.name || errMsg.slice(0, 100)}). الصبر وإعادة المحاولة بعد ${Math.round(delay)}ms...`);
           await new Promise((r) => setTimeout(r, delay));
-        } else if (attempt === MAX_RETRIES_PER_MODEL) {
-          log('warn', `  ⚠️ تعذر استخدام النموذج ${model} بعد ${MAX_RETRIES_PER_MODEL} محاولات: ${errMsg.slice(0, 100)}. الانتقال للنموذج البديل...`);
+        } else {
+          log('warn', `  ⚠️ تعذر استخدام النموذج ${model} بعد ${attempt} محاولات (${errMsg.slice(0, 100)}). الانتقال للنموذج البديل...`);
+          break;
         }
+      } finally {
+        clearTimeout(requestTimeout);
       }
     }
   }
@@ -441,9 +485,9 @@ async function summarizeWithGemini(articles, existingTools = { rawNames: [], exi
   if (!process.env.GEMINI_API_KEY) {
     try {
       const envContent = await fs.readFile(path.join(process.cwd(), '.env'), 'utf-8');
-      const match = envContent.match(/GEMINI_API_KEY=(.+)/);
+      const match = envContent.match(/^GEMINI_API_KEY=(.+)$/m);
       if (match?.[1]) {
-        process.env.GEMINI_API_KEY = match[1].trim();
+        process.env.GEMINI_API_KEY = match[1].trim().replace(/^['"]|['"]$/g, '');
       }
     } catch {}
   }
@@ -519,6 +563,7 @@ async function summarizeWithGemini(articles, existingTools = { rawNames: [], exi
 
   const allNews = [];
   const allTools = [];
+  let failedBatches = 0;
 
   for (let bIndex = 0; bIndex < batches.length; bIndex++) {
     const batch = batches[bIndex];
@@ -530,12 +575,20 @@ async function summarizeWithGemini(articles, existingTools = { rawNames: [], exi
       allTools.push(...result.tools);
       log('success', `  ✓ اكتملت الدفعة ${bIndex + 1}: ${result.news.length} خبر، ${result.tools.length} أداة.`);
     } catch (err) {
+      failedBatches++;
       log('error', `  ❌ تعذر معالجة الدفعة ${bIndex + 1}: ${err.message}`);
+      if (err.isFatalAuth) {
+        throw err;
+      }
     }
 
     if (bIndex < batches.length - 1) {
       await new Promise((r) => setTimeout(r, 1500));
     }
+  }
+
+  if (batches.length > 0 && failedBatches === batches.length) {
+    throw new Error('فشلت جميع دفعات Gemini بالكامل — لن يتم تحديث سجل التاريخ لمنع فقدان الأخبار.');
   }
 
   // Cross-batch deduplication for tools extracted in the same run
