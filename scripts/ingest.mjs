@@ -15,6 +15,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { RSS_FEEDS, CATEGORIES } from './feeds.mjs';
 import { SYSTEM_PROMPT } from './prompt.mjs';
+import {
+  getCanonicalToolKey,
+  extractProductHuntSlug,
+  extractCanonicalToolUrl,
+} from '../src/shared/constants.mjs';
 
 // ─── Configuration ───────────────────────────────────────────────
 const isDryRun = process.argv.includes('--dry-run');
@@ -28,9 +33,11 @@ const LOOKBACK_HOURS = 48;
 const MAX_ARTICLES_PER_FEED = 15;
 const GLOBAL_TIMEOUT_MS = 25 * 60 * 1000; // 25 minutes hard limit
 
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 const parser = new Parser({
   timeout: 15000,
-  headers: { 'User-Agent': 'AINewsArabic/2.0 (automated; +https://ai-news-arabic.vercel.app)' },
 });
 
 // ─── Logger ──────────────────────────────────────────────────────
@@ -107,6 +114,9 @@ function normalizeToolName(name) {
 async function loadExistingTools() {
   const existingNames = new Set();
   const existingSlugs = new Set();
+  const existingCanonicalKeys = new Set();
+  const existingPhSlugs = new Set();
+  const existingToolUrls = new Set();
   const rawNames = [];
 
   try {
@@ -118,25 +128,40 @@ async function loadExistingTools() {
       const filePath = path.join(TOOLS_DIR, file);
       const content = await fs.readFile(filePath, 'utf-8');
       const nameMatch = content.match(/^name:\s*(.+)$/m);
-      if (nameMatch) {
-        let name = '';
-        try {
-          name = JSON.parse(nameMatch[1]);
-        } catch {
-          name = nameMatch[1].trim();
-        }
-        if (name) {
-          rawNames.push(name);
-          existingNames.add(normalizeToolName(name));
-        }
+      const urlMatch = content.match(/^url:\s*(.+)$/m);
+
+      let name = '';
+      let url = '';
+      try {
+        if (nameMatch) name = JSON.parse(nameMatch[1]);
+      } catch {
+        name = nameMatch?.[1]?.trim() || '';
+      }
+      try {
+        if (urlMatch) url = JSON.parse(urlMatch[1]);
+      } catch {
+        url = urlMatch?.[1]?.trim() || '';
+      }
+
+      if (name) {
+        rawNames.push(name);
+        existingNames.add(normalizeToolName(name));
+        const canonicalKey = getCanonicalToolKey(name);
+        if (canonicalKey) existingCanonicalKeys.add(canonicalKey);
+      }
+      if (url) {
+        const phSlug = extractProductHuntSlug(url);
+        if (phSlug) existingPhSlugs.add(phSlug);
+        const canonicalUrl = extractCanonicalToolUrl(url);
+        if (canonicalUrl) existingToolUrls.add(canonicalUrl);
       }
     }
   } catch {
     // Directory might not exist initially
   }
 
-  log('info', `🗄️ تم تحميل ${existingNames.size} أداة سابقة لمنع التكرار`);
-  return { existingNames, existingSlugs, rawNames };
+  log('info', `🗄️ تم تحميل ${existingNames.size} أداة سابقة لمنع التكرار (${existingCanonicalKeys.size} هوية قياسية فريدة)`);
+  return { existingNames, existingSlugs, existingCanonicalKeys, existingPhSlugs, existingToolUrls, rawNames };
 }
 
 function isDuplicate(history, url, title) {
@@ -233,7 +258,26 @@ async function fetchRecentArticles(history) {
   for (const feed of RSS_FEEDS) {
     try {
       const data = await withRetry(
-        () => parser.parseURL(feed.url),
+        async () => {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 15000);
+          try {
+            const res = await fetch(feed.url, {
+              signal: controller.signal,
+              headers: {
+                'User-Agent': BROWSER_USER_AGENT,
+                'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,application/rss+xml,application/atom+xml,*/*;q=0.8',
+              },
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+            const rawXml = await res.text();
+            // Clean leading BOM or whitespace that causes XML parsing errors
+            const cleanXml = rawXml.replace(/^[\uFEFF\s]+/, '');
+            return await parser.parseString(cleanXml);
+          } finally {
+            clearTimeout(timeout);
+          }
+        },
         feed.name,
         2
       );
@@ -324,7 +368,7 @@ ${art.contentSnippet.slice(0, 1500)}
 
   // Provide existing tools notice if available to guide Gemini against duplicates
   const existingNotice = existingToolNames.length > 0
-    ? `\nتنبيه: الأدوات والمنصات التالية مسجلة مسبقاً في الدليل (ممنوع إعادة استخراج أي أداة منها إذا تكرر ذكرها): ${existingToolNames.slice(-80).join(', ')}\n`
+    ? `\nتنبيه صارم لمنع التكرار: الأدوات والمنصات التالية مسجلة مسبقاً في الدليل، ويُمنع منعاً باتاً استخراج أي أداة منها أو إعادة ذكرها كأداة جديدة (حتى لو وردت بصيغة مختلفة مثل إضافة اسم الشركة أو كلمة AI أو إصدار فرعي):\n${existingToolNames.slice(-250).join(', ')}\nاستخرج فقط الأدوات والتطبيقات الجديدة كلياً غير المسجلة أعلاه.\n`
     : '';
 
   for (const model of FALLBACK_MODELS) {
@@ -499,11 +543,23 @@ async function summarizeWithGemini(articles, existingTools = { rawNames: [], exi
   const uniqueTools = [];
   for (const tool of allTools) {
     const norm = normalizeToolName(tool.name);
-    if (seenBatchTools.has(norm)) {
-      log('info', `  ⏭️ تم استبعاد أداة مكررة داخل نفس الجلسة: "${tool.name}"`);
+    const canonicalKey = getCanonicalToolKey(tool.name);
+    const phSlug = extractProductHuntSlug(tool.url);
+    const canonicalUrl = extractCanonicalToolUrl(tool.url);
+
+    if (
+      seenBatchTools.has(norm) ||
+      (canonicalKey && seenBatchTools.has('key:' + canonicalKey)) ||
+      (phSlug && seenBatchTools.has('ph:' + phSlug)) ||
+      (canonicalUrl && seenBatchTools.has('url:' + canonicalUrl))
+    ) {
+      log('info', `  ⏭️ تم استبعاد أداة مكررة داخل نفس الجلسة: "${tool.name}" (${canonicalKey || norm})`);
       continue;
     }
     seenBatchTools.add(norm);
+    if (canonicalKey) seenBatchTools.add('key:' + canonicalKey);
+    if (phSlug) seenBatchTools.add('ph:' + phSlug);
+    if (canonicalUrl) seenBatchTools.add('url:' + canonicalUrl);
     uniqueTools.push(tool);
   }
 
@@ -579,7 +635,13 @@ ${item.bodyMarkdown}
   return { saved, skipped };
 }
 
-async function saveToolFiles(toolsList, history, existingTools = { existingNames: new Set(), existingSlugs: new Set() }) {
+async function saveToolFiles(toolsList, history, existingTools = {
+  existingNames: new Set(),
+  existingSlugs: new Set(),
+  existingCanonicalKeys: new Set(),
+  existingPhSlugs: new Set(),
+  existingToolUrls: new Set(),
+}) {
   const toolsDir = TOOLS_DIR;
   await fs.mkdir(toolsDir, { recursive: true });
 
@@ -588,12 +650,22 @@ async function saveToolFiles(toolsList, history, existingTools = { existingNames
 
   for (const tool of toolsList) {
     const norm = normalizeToolName(tool.name);
+    const canonicalKey = getCanonicalToolKey(tool.name);
     const slug = sanitizeSlug(tool.name);
+    const phSlug = extractProductHuntSlug(tool.url);
+    const canonicalUrl = extractCanonicalToolUrl(tool.url);
     const filePath = path.join(toolsDir, `${slug}.md`);
 
-    // Dynamic deduplication: Check if tool name or slug already exists in directory/memory
-    if (existingTools.existingNames.has(norm) || existingTools.existingSlugs.has(slug)) {
-      log('info', `  ⏭️ الأداة موجودة مسبقاً في الدليل، تم تخطي: "${tool.name}" (${slug})`);
+    // Dynamic strict multi-layer deduplication: Check name, canonical key, slug, PH slug, canonical URL
+    const isDup =
+      existingTools.existingNames?.has(norm) ||
+      (canonicalKey && existingTools.existingCanonicalKeys?.has(canonicalKey)) ||
+      existingTools.existingSlugs?.has(slug) ||
+      (phSlug && existingTools.existingPhSlugs?.has(phSlug)) ||
+      (canonicalUrl && existingTools.existingToolUrls?.has(canonicalUrl));
+
+    if (isDup) {
+      log('info', `  ⏭️ الأداة موجودة مسبقاً في الدليل، تم تخطي: "${tool.name}" (${canonicalKey || slug})`);
       skipped++;
       continue;
     }
@@ -602,8 +674,9 @@ async function saveToolFiles(toolsList, history, existingTools = { existingNames
     try {
       await fs.access(filePath);
       log('info', `  ⏭️ ملف الأداة موجود مسبقاً، تم تخطي: ${slug}`);
-      existingTools.existingNames.add(norm);
-      existingTools.existingSlugs.add(slug);
+      existingTools.existingNames?.add(norm);
+      if (canonicalKey) existingTools.existingCanonicalKeys?.add(canonicalKey);
+      existingTools.existingSlugs?.add(slug);
       skipped++;
       continue;
     } catch {
@@ -642,8 +715,11 @@ ${tool.description}
 
     await fs.writeFile(filePath, toolFrontmatter, 'utf-8');
     log('info', `  🛠️ تم حفظ أداة جديدة: ${slug}`);
-    existingTools.existingNames.add(norm);
-    existingTools.existingSlugs.add(slug);
+    existingTools.existingNames?.add(norm);
+    if (canonicalKey) existingTools.existingCanonicalKeys?.add(canonicalKey);
+    existingTools.existingSlugs?.add(slug);
+    if (phSlug) existingTools.existingPhSlugs?.add(phSlug);
+    if (canonicalUrl) existingTools.existingToolUrls?.add(canonicalUrl);
     saved++;
 
     // Track in history
@@ -657,10 +733,25 @@ ${tool.description}
 // ─── Main ────────────────────────────────────────────────────────
 async function main() {
   try {
-    log('step', '🚀 بدء عملية الجلب والتحليل...');
+    log('step', '🚀 بدء عملية الجلب والتحليل اليومية للأخبار والأدوات...');
+    const cairoTime = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Cairo',
+      dateStyle: 'full',
+      timeStyle: 'medium',
+    }).format(new Date());
+    log('info', `⏰ توقيت القاهرة الحالي: ${cairoTime}`);
 
     // Load deduplication history & existing tools
     const history = await loadHistory();
+    const isScheduledRun = process.env.GITHUB_EVENT_NAME === 'schedule';
+    const todayCairo = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
+
+    if (isScheduledRun && !isDryRun && history.lastScheduledCairoDate === todayCairo) {
+      log('info', `⏭️ تم تنفيذ البحث المجدول اليوم بالفعل (${todayCairo} بتوقيت القاهرة). تخطي لمنع التكرار.`);
+      await saveLog();
+      return;
+    }
+
     const existingTools = await loadExistingTools();
     log('info', `📂 سجل التاريخ: ${history.processedUrls.length} رابط محفوظ`);
 
@@ -669,6 +760,10 @@ async function main() {
 
     if (articles.length === 0) {
       log('info', 'لا توجد مقالات جديدة خلال الـ 48 ساعة الماضية.');
+      if (isScheduledRun && !isDryRun) {
+        history.lastScheduledCairoDate = todayCairo;
+        await saveHistory(history);
+      }
       await saveLog();
       return;
     }
@@ -689,6 +784,9 @@ async function main() {
     const toolsResult = await saveToolFiles(toolsList, history, existingTools);
 
     // Save updated history
+    if (isScheduledRun) {
+      history.lastScheduledCairoDate = todayCairo;
+    }
     await saveHistory(history);
 
     log('success', `🎉 اكتمل! أخبار: ${newsResult.saved} جديد / ${newsResult.skipped} تخطي | أدوات: ${toolsResult.saved} جديد / ${toolsResult.skipped} تخطي`);

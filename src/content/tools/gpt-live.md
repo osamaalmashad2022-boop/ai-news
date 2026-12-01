@@ -4,7 +4,7 @@ description: "نظام صوتي تفاعلي مباشر يعمل بنمط ثنا
 category: "الصوت"
 url: "https://openai.com/index/continuous-voice-interaction-with-gpt-live"
 pricing: "paid"
-tags: ["الصوت","OpenAI","GPT-Live","محادثة"]
+tags: ["الصوت","OpenAI","GPT-Live","محادثة","Speech AI","API","Full-Duplex"]
 addedAt: "2026-08-04T07:37:02.969Z"
 ---
 

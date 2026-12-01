@@ -4,7 +4,7 @@ description: "وكلاء ذكاء اصطناعي يعملون بشكل مستم�
 category: "أدوات وتطبيقات"
 url: "https://the-decoder.com/perplexity-now-has-its-own-always-on-ai-agent/"
 pricing: "paid"
-tags: ["Perplexity","AI Agents","Slack Integration","Automation"]
+tags: ["Perplexity","AI Agents","Slack Integration","Automation","Workplace","Productivity"]
 addedAt: "2026-11-06T22:06:47.789Z"
 ---
 

@@ -4,7 +4,7 @@ description: "نموذج اتخاذ قرارات متعدد الوسائط مط�
 category: "أدوات وتطبيقات"
 url: "https://www.marktechpost.com/2026/10/19/nace-ai-drex-max-multimodal-decision-model/"
 pricing: "paid"
-tags: ["Drex Max","Computer Use","Multimodal","AI Agent"]
+tags: ["Drex Max","Computer Use","Multimodal","AI Agent","Local AI","Apple Silicon","Decision Model","Open Source"]
 addedAt: "2026-10-20T09:49:11.388Z"
 ---
 

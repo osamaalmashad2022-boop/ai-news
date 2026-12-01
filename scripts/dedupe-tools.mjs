@@ -1,11 +1,20 @@
 /**
  * dedupe-tools.mjs — فحص وتنظيف الأدوات المكررة في دليل الأدوات
  * يقوم بحذف الملفات المكررة وضمان بقاء نسخة واحدة فريدة ونظيفة لكل أداة
+ * Usage: node scripts/dedupe-tools.mjs [--dry-run]
  */
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {
+  getCanonicalToolKey,
+  extractProductHuntSlug,
+  extractCanonicalToolUrl,
+  isOfficialToolUrl,
+  getUrlTrustRank,
+} from '../src/shared/constants.mjs';
 
+const isDryRun = process.argv.includes('--dry-run');
 const toolsDir = path.join(process.cwd(), 'src', 'content', 'tools');
 
 function normalizeName(name) {
@@ -14,18 +23,6 @@ function normalizeName(name) {
     .replace(/[^\w\u0600-\u06FF]/g, '')
     .replace(/\s+/g, '');
 }
-
-// Known aliases / semantic equivalents
-const ALIASES = {
-  'cursoride': 'cursor',
-  'chatgptdesktopappforlinux': 'chatgptdesktopforlinux',
-  'modelhardwarestandard': 'modelhardwarestandardmhs',
-  'mhsmodelhardwarestandard': 'modelhardwarestandardmhs',
-  'ciscoantares': 'antares',
-  'sunoai': 'suno',
-  'seedance': 'seedance',
-  'wan30': 'wan30',
-};
 
 async function parseToolFile(file) {
   const filePath = path.join(toolsDir, file);
@@ -55,12 +52,18 @@ async function parseToolFile(file) {
   try { if (categoryMatch) category = JSON.parse(categoryMatch[1]); } catch { category = categoryMatch?.[1] || ''; }
   try { if (tagsMatch) tags = JSON.parse(tagsMatch[1]); } catch { tags = []; }
 
+  name = name.trim();
+  url = url.trim();
+
   return {
     file,
     filePath,
-    name: name.trim(),
+    name,
     normName: normalizeName(name),
-    url: url.trim(),
+    canonicalKey: getCanonicalToolKey(name),
+    phSlug: extractProductHuntSlug(url),
+    canonicalUrl: extractCanonicalToolUrl(url),
+    url,
     description: description.trim(),
     addedAt: addedAt || new Date().toISOString(),
     pricing,
@@ -70,47 +73,86 @@ async function parseToolFile(file) {
   };
 }
 
-function isOfficialUrl(url) {
-  if (!url) return false;
-  const newsDomains = [
-    'techcrunch.com',
-    'theverge.com',
-    'the-decoder.com',
-    'marktechpost.com',
-    'arstechnica.com',
-    'wired.com',
-    'venturebeat.com',
-    'technologyreview.com',
-    'bensbites.com',
-    'news.ycombinator.com',
-    'google.com/search',
-  ];
-  try {
-    const parsed = new URL(url);
-    return !newsDomains.some((domain) => parsed.hostname.includes(domain));
-  } catch {
-    return false;
+function mergeToolGroup(best, group) {
+  // Aggregate tags from all members of the group
+  const tagSet = new Set(best.tags || []);
+  for (const item of group) {
+    for (const tag of item.tags || []) {
+      if (tag && typeof tag === 'string' && tag.trim()) {
+        tagSet.add(tag.trim());
+      }
+    }
   }
+  const mergedTags = Array.from(tagSet);
+
+  // Select richest description
+  let richestDesc = best.description;
+  for (const item of group) {
+    if (item.description && item.description.length > richestDesc.length) {
+      richestDesc = item.description;
+    }
+  }
+
+  // Upgrade to official website URL if best had a news URL but another duplicate had official
+  let bestUrl = best.url;
+  if (!isOfficialToolUrl(bestUrl)) {
+    for (const item of group) {
+      if (isOfficialToolUrl(item.url)) {
+        bestUrl = item.url;
+        break;
+      }
+    }
+  }
+
+  return `---
+name: ${JSON.stringify(best.name)}
+description: ${JSON.stringify(richestDesc)}
+category: ${JSON.stringify(best.category || 'أدوات وتطبيقات')}
+url: ${JSON.stringify(bestUrl)}
+pricing: ${JSON.stringify(best.pricing || 'freemium')}
+tags: ${JSON.stringify(mergedTags)}
+addedAt: ${JSON.stringify(best.addedAt)}
+---
+
+${richestDesc}
+`;
+}
+
+const COMMON_4LETTER_WORDS = new Set([
+  'live', 'labs', 'code', 'link', 'mode', 'view', 'open', 'data',
+  'flow', 'chat', 'base', 'mind', 'work', 'real', 'drop', 'tool',
+  'zone', 'ring', 'play', 'mesh', 'edge', 'rust', 'plus', 'next',
+  'lite', 'fast', 'core', 'pack', 'lens', 'sync', 'desk', 'zero',
+  'mini', 'peak', 'spot', 'loop', 'grid', 'poly', 'node', 'feed',
+]);
+
+function isRandomHashSuffix(filename) {
+  const match = filename.match(/-([a-z0-9]{4})\.md$/i);
+  if (!match) return false;
+  const suffix = match[1].toLowerCase();
+  if (COMMON_4LETTER_WORDS.has(suffix)) return false;
+  return /\d/.test(suffix) || !/[aeiou]/.test(suffix);
 }
 
 function selectBestTool(group) {
-  // Sort candidates:
-  // 1. Prefer tools with official website URLs over news article URLs
-  // 2. Prefer clean canonical filename without random hash suffix
-  // 3. Fallback to earliest added date or richest description
   return [...group].sort((a, b) => {
-    const aOfficial = isOfficialUrl(a.url);
-    const bOfficial = isOfficialUrl(b.url);
-    if (aOfficial && !bOfficial) return -1;
-    if (!aOfficial && bOfficial) return 1;
+    // 1. Penalize "by <Company>", "for <Company>", extension / connector / feature / hash variants
+    const aVariant = /\s+(?:by|from)\s+|\bfor\s+(?:google|openai|microsoft|meta|apple)\b|\(chrome extension\)|\(extension\)|connector gallery|-browser|\bv1\b/i.test(a.name) || isRandomHashSuffix(a.file);
+    const bVariant = /\s+(?:by|from)\s+|\bfor\s+(?:google|openai|microsoft|meta|apple)\b|\(chrome extension\)|\(extension\)|connector gallery|-browser|\bv1\b/i.test(b.name) || isRandomHashSuffix(b.file);
+    if (!aVariant && bVariant) return -1;
+    if (aVariant && !bVariant) return 1;
 
-    // Check if filename has 4-char random hash like -7glu.md or -vvpa.md
-    const aHasHash = /-[a-z0-9]{4}\.md$/.test(a.file);
-    const bHasHash = /-[a-z0-9]{4}\.md$/.test(b.file);
-    if (!aHasHash && bHasHash) return -1;
-    if (aHasHash && !bHasHash) return 1;
+    // 2. Prefer true official website > ProductHunt directory > news articles
+    const aRank = getUrlTrustRank(a.url);
+    const bRank = getUrlTrustRank(b.url);
+    if (aRank !== bRank) return bRank - aRank;
 
-    // Prefer older timestamp
+    // 3. Prefer shorter, cleaner canonical tool name
+    if (a.name.length !== b.name.length) {
+      return a.name.length - b.name.length;
+    }
+
+    // 4. Prefer older timestamp
     const aTime = new Date(a.addedAt).getTime() || 0;
     const bTime = new Date(b.addedAt).getTime() || 0;
     return aTime - bTime;
@@ -118,7 +160,7 @@ function selectBestTool(group) {
 }
 
 async function main() {
-  console.log('🔍 بدء عملية فحص وإزالة التكرارات من مجلد الأدوات...');
+  console.log(`🔍 بدء عملية فحص وإزالة التكرارات من مجلد الأدوات...${isDryRun ? ' [وضع التجربة --dry-run]' : ''}`);
   const files = await fs.readdir(toolsDir);
   const tools = [];
 
@@ -129,30 +171,97 @@ async function main() {
 
   console.log(`📁 إجمالي ملفات الأدوات الحالية: ${tools.length} ملف`);
 
-  const groups = new Map();
-  for (const tool of tools) {
-    let key = tool.normName;
-    if (ALIASES[key]) key = ALIASES[key];
-
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(tool);
+  // Union-Find graph clustering for complete, transitive duplicate detection
+  const parent = new Map();
+  function find(i) {
+    if (!parent.has(i)) parent.set(i, i);
+    if (parent.get(i) !== i) parent.set(i, find(parent.get(i)));
+    return parent.get(i);
   }
+  function union(i, j) {
+    const rootI = find(i);
+    const rootJ = find(j);
+    if (rootI !== rootJ) parent.set(rootI, rootJ);
+  }
+
+  for (let i = 0; i < tools.length; i++) {
+    for (let j = i + 1; j < tools.length; j++) {
+      const a = tools[i];
+      const b = tools[j];
+
+      // Condition 1: Same canonical key
+      if (a.canonicalKey && a.canonicalKey === b.canonicalKey) {
+        union(a.file, b.file);
+        continue;
+      }
+
+      // Condition 2: Same normalized name
+      if (a.normName && a.normName === b.normName) {
+        union(a.file, b.file);
+        continue;
+      }
+
+      // Condition 3: Shared official URL or ProductHunt product slug AND related name
+      const samePH = a.phSlug && b.phSlug && a.phSlug === b.phSlug;
+      const sameUrl = a.canonicalUrl && b.canonicalUrl && a.canonicalUrl === b.canonicalUrl;
+      if (samePH || sameUrl) {
+        const nameRel =
+          a.normName.includes(b.normName) ||
+          b.normName.includes(a.normName) ||
+          (a.canonicalKey && b.canonicalKey && (a.canonicalKey.includes(b.canonicalKey) || b.canonicalKey.includes(a.canonicalKey)));
+        if (nameRel) {
+          union(a.file, b.file);
+        }
+      }
+    }
+  }
+
+  const clusters = new Map();
+  tools.forEach((t) => {
+    const root = find(t.file);
+    if (!clusters.has(root)) clusters.set(root, []);
+    clusters.get(root).push(t);
+  });
 
   let removedCount = 0;
   let duplicateGroupsCount = 0;
 
-  for (const group of groups.values()) {
+  for (const group of clusters.values()) {
     if (group.length > 1) {
       duplicateGroupsCount++;
       const best = selectBestTool(group);
-      console.log(`\n🔹 معالجة تكرار [${group[0].name}] (${group.length} ملفات):`);
+      console.log(`\n🔹 معالجة تكرار [${best.name}] (${group.length} ملفات):`);
       console.log(`   ✅ الإبقاء على: ${best.file} (الرابط: ${best.url})`);
+
+      // Merge metadata (tags, richest description, official URL)
+      if (!isDryRun) {
+        const mergedContent = mergeToolGroup(best, group);
+        await fs.writeFile(best.filePath, mergedContent, 'utf-8');
+      }
 
       for (const candidate of group) {
         if (candidate.file !== best.file) {
-          await fs.unlink(candidate.filePath);
-          console.log(`   🗑️ حذف المكرر: ${candidate.file}`);
+          if (!isDryRun) {
+            await fs.unlink(candidate.filePath);
+          }
+          console.log(`   🗑️ حذف المكرر: ${candidate.file} (${candidate.name})`);
           removedCount++;
+        }
+      }
+
+      // If the kept file has a random hash suffix, clean it up if target doesn't exist
+      if (isRandomHashSuffix(best.file)) {
+        const cleanFileName = best.file.replace(/-[a-z0-9]{4}\.md$/, '.md');
+        if (cleanFileName !== best.file) {
+          const cleanPath = path.join(toolsDir, cleanFileName);
+          try {
+            await fs.access(cleanPath);
+          } catch {
+            if (!isDryRun) {
+              await fs.rename(best.filePath, cleanPath);
+            }
+            console.log(`   ✨ ترقية اسم الملف Canonical: ${best.file} → ${cleanFileName}`);
+          }
         }
       }
     }

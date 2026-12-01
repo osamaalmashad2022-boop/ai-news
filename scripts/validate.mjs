@@ -6,7 +6,13 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CATEGORIES, VALID_PRICING } from '../src/shared/constants.mjs';
+import {
+  CATEGORIES,
+  VALID_PRICING,
+  getCanonicalToolKey,
+  extractProductHuntSlug,
+  extractCanonicalToolUrl,
+} from '../src/shared/constants.mjs';
 
 const CONTENT_DIR = path.join(process.cwd(), 'src', 'content');
 
@@ -116,6 +122,9 @@ async function validateTools() {
   const files = await collectFiles(toolsDir);
   const errors = [];
   const seenNames = new Map();
+  const seenCanonicalKeys = new Map();
+  const seenPhSlugs = new Map();
+  const seenToolUrls = new Map();
 
   for (const file of files) {
     const content = await fs.readFile(file, 'utf-8');
@@ -134,16 +143,63 @@ async function validateTools() {
       }
     }
 
-    // Duplicate name check
+    // Duplicate checks
     if (fm.name && typeof fm.name === 'string') {
       const norm = fm.name.toLowerCase().replace(/[^\w\u0600-\u06FF]/g, '').replace(/\s+/g, '').trim();
+      const canonicalKey = getCanonicalToolKey(fm.name);
+      const phSlug = extractProductHuntSlug(fm.url);
+      const canonicalUrl = extractCanonicalToolUrl(fm.url);
+
       if (seenNames.has(norm)) {
         errors.push({
           file: rel,
-          error: `أداة مكررة: الاسم "${fm.name}" موجود مسبقاً في الملف "${seenNames.get(norm)}"`,
+          error: `أداة مكررة بالاسم: "${fm.name}" موجود مسبقاً في الملف "${seenNames.get(norm)}"`,
         });
       } else {
         seenNames.set(norm, rel);
+      }
+
+      if (canonicalKey) {
+        if (seenCanonicalKeys.has(canonicalKey)) {
+          errors.push({
+            file: rel,
+            error: `أداة مكررة (نفس الكيان Canonical): "${fm.name}" (${canonicalKey}) موجود مسبقاً في "${seenCanonicalKeys.get(canonicalKey)}"`,
+          });
+        } else {
+          seenCanonicalKeys.set(canonicalKey, rel);
+        }
+      }
+
+      if (phSlug) {
+        const phKey = 'ph:' + phSlug;
+        if (seenPhSlugs.has(phKey)) {
+          const prior = seenPhSlugs.get(phKey);
+          const normPrior = prior.name.toLowerCase().replace(/[^\w\u0600-\u06FF]/g, '');
+          if (norm.includes(normPrior) || normPrior.includes(norm)) {
+            errors.push({
+              file: rel,
+              error: `أداة مكررة برابط ProductHunt: "${fm.name}" يشارك نفس المنتج مع "${prior.file}"`,
+            });
+          }
+        } else {
+          seenPhSlugs.set(phKey, { file: rel, name: fm.name });
+        }
+      }
+
+      if (canonicalUrl) {
+        const urlKey = 'url:' + canonicalUrl;
+        if (seenToolUrls.has(urlKey)) {
+          const prior = seenToolUrls.get(urlKey);
+          const normPrior = prior.name.toLowerCase().replace(/[^\w\u0600-\u06FF]/g, '');
+          if (norm.includes(normPrior) || normPrior.includes(norm)) {
+            errors.push({
+              file: rel,
+              error: `أداة مكررة بالرابط الرسمي: "${fm.name}" يشارك نفس الرابط مع "${prior.file}"`,
+            });
+          }
+        } else {
+          seenToolUrls.set(urlKey, { file: rel, name: fm.name });
+        }
       }
     }
 

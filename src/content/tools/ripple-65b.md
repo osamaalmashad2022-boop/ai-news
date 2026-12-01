@@ -4,7 +4,7 @@ description: "نموذج لغوي كثيف ذو أوزان مفتوحة بسعة
 category: "نماذج لغوية"
 url: "https://www.marktechpost.com/2026/11/04/ricursive-ripple-65b-preview-open-weight-model/"
 pricing: "free"
-tags: ["Ripple-65B","Open-Weight","LLM","Ricursive AI"]
+tags: ["Ripple-65B","Open-Weight","LLM","Ricursive AI","Ricursive Intelligence","Coding Model","Apache 2.0","Open Source"]
 addedAt: "2026-11-06T12:51:58.741Z"
 ---
 

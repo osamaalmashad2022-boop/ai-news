@@ -4,7 +4,7 @@ description: "إصدار متطور ومحسن من تقنيات توليد ال
 category: "توليد الصور والفيديو"
 url: "https://www.producthunt.com/products/kling-4-0-4"
 pricing: "freemium"
-tags: ["Kling 4.0","Video Generation","AI Art"]
+tags: ["Kling 4.0","Video Generation","AI Art","AI Video","Kling"]
 addedAt: "2026-10-20T09:49:11.392Z"
 ---
 

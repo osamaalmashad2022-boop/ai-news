@@ -2,17 +2,54 @@ name: Daily AI News Automation
 
 on:
   schedule:
-    # Runs every morning at 05:00 UTC (08:00 AM Egypt time)
+    # Cairo 7:00 AM is:
+    # - 05:00 UTC during Egypt Standard Time (Winter, UTC+2)
+    # - 04:00 UTC during Egypt Daylight Time (Summer, UTC+3)
+    - cron: '0 4 * * *'
     - cron: '0 5 * * *'
-    # Runs every evening at 17:00 UTC (20:00 PM Egypt time)
-    - cron: '0 17 * * *'
   workflow_dispatch:
+
+concurrency:
+  group: daily-news-automation
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 jobs:
+  check-time:
+    name: Verify 7:00 AM Cairo Schedule
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - name: Check Cairo DST Schedule
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          node -e "
+            const now = new Date();
+            const cairoHourAt04Utc = Number(
+              new Intl.DateTimeFormat('en-US', {
+                timeZone: 'Africa/Cairo',
+                hour: 'numeric',
+                hourCycle: 'h23',
+              }).format(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 4, 0, 0)))
+            );
+            const expectedCron = cairoHourAt04Utc === 7 ? '0 4 * * *' : '0 5 * * *';
+            const isSchedule = process.env.EVENT_NAME === 'schedule';
+            const shouldRun = !isSchedule || process.env.EVENT_SCHEDULE === expectedCron;
+            console.log('Event:', process.env.EVENT_NAME, '| Schedule:', process.env.EVENT_SCHEDULE, '| Expected Cron (7 AM Cairo):', expectedCron, '| Should Run:', shouldRun);
+            const fs = require('fs');
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'should_run=' + shouldRun + '\n');
+          "
+
   ingest-and-commit:
+    name: Ingest and Commit News & Tools
+    needs: check-time
+    if: needs.check-time.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -32,7 +69,11 @@ jobs:
         timeout-minutes: 25
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: node scripts/ingest.mjs
+
+      - name: Deduplicate tools directory
+        run: node scripts/dedupe-tools.mjs
 
       - name: Validate content before committing
         run: node scripts/validate.mjs
@@ -42,7 +83,7 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add src/content/news/ src/content/tools/ scripts/history.json
+          git add -A src/content/news/ src/content/tools/ scripts/history.json
           if git diff --staged --quiet; then
             echo "committed=false" >> $GITHUB_OUTPUT
             echo "No new news articles to commit today."

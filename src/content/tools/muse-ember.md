@@ -4,7 +4,7 @@ description: "نموذج ذكاء اصطناعي فائق الخفة والكف�
 category: "نماذج لغوية"
 url: "https://techcrunch.com/2026/11/09/meta-releases-muse-ember-a-new-lightweight-model-for-agent-execution/"
 pricing: "paid"
-tags: ["Meta","LLM","AI Agents","Lightweight AI"]
+tags: ["Meta","LLM","AI Agents","Lightweight AI","Agent Model","Text Analysis"]
 addedAt: "2026-11-10T00:46:31.459Z"
 ---
 

@@ -2,7 +2,8 @@ export const RSS_FEEDS = [
   // كبرى الشركات والمختبرات
   { name: 'OpenAI', url: 'https://openai.com/news/rss.xml', categoryDefault: 'نماذج لغوية' },
   { name: 'Google DeepMind', url: 'https://deepmind.google/blog/rss.xml', categoryDefault: 'نماذج لغوية' },
-  { name: 'Anthropic', url: 'https://www.anthropic.com/rss.xml', categoryDefault: 'نماذج لغوية', optional: true },
+  // Anthropic does not have an official RSS feed (returns 404); news from Anthropic are actively covered via TechCrunch, The Verge, The Decoder, etc.
+  // { name: 'Anthropic', url: 'https://www.anthropic.com/rss.xml', categoryDefault: 'نماذج لغوية', optional: true },
   { name: 'Hugging Face', url: 'https://huggingface.co/blog/feed.xml', categoryDefault: 'البرمجة' },
   { name: 'Meta AI', url: 'https://engineering.fb.com/feed/', categoryDefault: 'الأبحاث' },
 

@@ -4,7 +4,7 @@ description: "نموذج ذكاء اصطناعي متعدد الوسائط بو�
 category: "نماذج لغوية"
 url: "https://huggingface.co/blog/muse-glimmer"
 pricing: "free"
-tags: ["Meta","Open Source","LLM","Local AI"]
+tags: ["Meta","Open Source","LLM","Local AI","Glimmer","OpenWeight","LocalAI"]
 addedAt: "2026-08-11T18:02:21.719Z"
 ---
 
