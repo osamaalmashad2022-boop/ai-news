@@ -1,6 +1,7 @@
 ---
 import { getCollection, type CollectionEntry } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import { canonicalizeTags, getCanonicalTagMap, isValidTag } from '../../shared/tags.mjs';
 
 export async function getStaticPaths() {
   const newsEntries = await getCollection('news');
@@ -16,27 +17,38 @@ interface Props {
 
 const { entry } = Astro.props;
 const { Content } = await entry.render();
-const { title, summary, category, tags, sourceName, sourceUrl, publishedAt, toolsMentioned, image } = entry.data;
+const { title, summary, category, tags = [], sourceName, sourceUrl, publishedAt, toolsMentioned, image } = entry.data;
 
+const canonicalTagMap = await getCanonicalTagMap(getCollection, Astro.locals);
+const canonicalTags = canonicalizeTags(tags, canonicalTagMap, { onlyValid: false });
+
+const pubDate = new Date(publishedAt);
+const publishedIso = pubDate.toISOString();
 const formattedDate = new Intl.DateTimeFormat('ar-EG', {
   year: 'numeric',
   month: 'long',
   day: 'numeric',
   hour: '2-digit',
   minute: '2-digit',
-}).format(new Date(publishedAt));
+}).format(pubDate);
 
-// Related News in same category
+// Related News in same category (latest first)
 const allNews = await getCollection('news');
 const relatedNews = allNews
   .filter((item) => item.slug !== entry.slug && item.data.category === category)
+  .sort((a, b) => b.data.publishedAt.getTime() - a.data.publishedAt.getTime())
   .slice(0, 3);
 ---
 
 <BaseLayout title={`${title} - نبض الذكاء`} description={summary} image={image} article={true}>
-  <article class="max-w-4xl mx-auto space-y-8 py-4">
+  <article
+    class="max-w-4xl mx-auto space-y-8 py-4"
+    data-pagefind-body
+    data-type="أخبار"
+    data-pagefind-filter="النوع[data-type]"
+  >
     <!-- Breadcrumbs -->
-    <nav class="flex items-center gap-2 text-xs text-gray-400">
+    <nav class="flex items-center gap-2 text-xs text-gray-400" data-pagefind-ignore>
       <a href="/" class="hover:text-neon-cyan transition-colors">الرئيسية</a>
       <span>/</span>
       <a href="/news" class="hover:text-neon-cyan transition-colors">الأخبار</a>
@@ -50,12 +62,13 @@ const relatedNews = allNews
         <a
           href={`/category/${encodeURIComponent(category)}`}
           class="px-3 py-1 rounded-full bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 font-semibold"
+          data-pagefind-filter="التصنيف"
         >
           {category}
         </a>
-        <span class="text-gray-400">{formattedDate}</span>
+        <time datetime={publishedIso} class="text-gray-400" data-pagefind-meta="date">{formattedDate}</time>
         <span class="text-gray-500">•</span>
-        <span class="text-gray-400">المصدر الأصلي: <strong class="text-gray-200">{sourceName}</strong></span>
+        <span class="text-gray-400">المصدر الأصلي: <strong class="text-gray-200" data-pagefind-meta="source">{sourceName}</strong></span>
       </div>
 
       <h1 class="text-3xl sm:text-4xl md:text-5xl font-extrabold font-heading text-white leading-tight">
@@ -84,7 +97,7 @@ const relatedNews = allNews
     </div>
 
     <!-- External Source Action Box -->
-    <div class="glass-card p-6 flex flex-col sm:flex-row items-center justify-between gap-4 border border-dark-border">
+    <div class="glass-card p-6 flex flex-col sm:flex-row items-center justify-between gap-4 border border-dark-border" data-pagefind-ignore>
       <div class="space-y-1 text-center sm:text-right">
         <h4 class="text-white font-bold text-sm">تأكيد المصداقية وإسناد المصدر</h4>
         <p class="text-xs text-gray-400">تم تلخيص هذا الخبر تلقائياً وتوثيقه بناءً على مقال المصدر الأصلي.</p>
@@ -97,7 +110,7 @@ const relatedNews = allNews
         class="px-5 py-2.5 rounded-xl bg-neon-blue/20 text-neon-cyan border border-neon-blue/40 text-xs font-bold hover:bg-neon-blue/30 transition-all flex items-center gap-2 flex-shrink-0"
       >
         <span>قراءة المقال في {sourceName}</span>
-        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
         </svg>
       </a>
@@ -116,24 +129,30 @@ const relatedNews = allNews
         </div>
       )}
 
-      {tags && tags.length > 0 && (
+      {canonicalTags.length > 0 && (
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-xs font-semibold text-gray-400">الوسوم:</span>
-          {tags.map((tag) => (
-            <a
-              href={`/tag/${encodeURIComponent(tag)}`}
-              class="text-xs px-2.5 py-1 rounded-lg bg-dark-surface text-gray-300 hover:text-white border border-dark-border/60 transition-colors"
-            >
-              #{tag}
-            </a>
-          ))}
+          {canonicalTags.map((tag) =>
+            isValidTag(tag) ? (
+              <a
+                href={`/tag/${encodeURIComponent(tag)}`}
+                class="text-xs px-2.5 py-1 rounded-lg bg-dark-surface text-gray-300 hover:text-white border border-dark-border/60 transition-colors"
+              >
+                #{tag}
+              </a>
+            ) : (
+              <span class="text-xs px-2.5 py-1 rounded-lg bg-dark-surface text-gray-300 border border-dark-border/60">
+                #{tag}
+              </span>
+            )
+          )}
         </div>
       )}
     </div>
 
     <!-- Related Articles -->
     {relatedNews.length > 0 && (
-      <div class="space-y-4 pt-10 border-t border-dark-border/60">
+      <div class="space-y-4 pt-10 border-t border-dark-border/60" data-pagefind-ignore>
         <h3 class="text-xl font-bold font-heading text-white">أخبار ذات صلة</h3>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           {relatedNews.map((item) => (

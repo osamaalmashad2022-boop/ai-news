@@ -1,0 +1,127 @@
+---
+import type { CollectionEntry } from 'astro:content';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import NewsCard from './NewsCard.astro';
+import CategoryFilter from './CategoryFilter.astro';
+
+interface Props {
+  category: string;
+  items: CollectionEntry<'news'>[];
+  totalCount: number;
+  currentPage: number;
+  totalPages: number;
+  pageSize: number;
+}
+
+const { category, items, totalCount, currentPage, totalPages, pageSize } = Astro.props;
+
+const encodedCategory = encodeURIComponent(category);
+const pageHref = (pageNum: number) =>
+  pageNum <= 1 ? `/category/${encodedCategory}` : `/category/${encodedCategory}/page/${pageNum}`;
+
+const isFirstPage = currentPage === 1;
+const prevHref = currentPage > 1 ? pageHref(currentPage - 1) : null;
+const nextHref = currentPage < totalPages ? pageHref(currentPage + 1) : null;
+const pageTitle = isFirstPage
+  ? `تصنيف: ${category} - نبض الذكاء AI`
+  : `تصنيف: ${category} (صفحة ${currentPage}) - نبض الذكاء AI`;
+---
+
+<BaseLayout title={pageTitle} description={`أحدث أخبار ومستجدات ${category} ملخصة باللغة العربية`}>
+  <div class="space-y-8">
+    <div class="border-b border-dark-border/60 pb-6 space-y-2">
+      <div class="inline-block text-xs font-semibold px-3 py-1 rounded-full bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">
+        تصنيف الأخبار
+      </div>
+      <h1 class="text-3xl sm:text-4xl font-extrabold font-heading text-white">
+        {category}
+      </h1>
+      <p class="text-gray-400 text-sm">
+        <span class="text-neon-cyan font-semibold">{totalCount} خبر</span>
+        في هذا التصنيف
+        {totalPages > 1 && <span> • صفحة {currentPage} من {totalPages}</span>}
+      </p>
+    </div>
+
+    <!-- Category Filter Bar (Links to category archive pages) -->
+    <CategoryFilter activeCategory={category} mode="links" />
+
+    {items.length > 0 ? (
+      <>
+        <div
+          class="news-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2"
+          data-news-feed={isFirstPage ? '' : undefined}
+          data-json-url={isFirstPage ? '/data/news.json' : undefined}
+          data-category={isFirstPage ? category : undefined}
+          data-initial-count={isFirstPage ? items.length : undefined}
+          data-step={isFirstPage ? pageSize : undefined}
+          data-load-more={isFirstPage ? '#load-more-category-news' : undefined}
+          data-count-el={isFirstPage ? '#load-more-category-count' : undefined}
+          data-static-pagination={isFirstPage && totalPages > 1 ? '#category-static-pagination' : undefined}
+        >
+          {items.map((newsItem) => (
+            <NewsCard news={newsItem} />
+          ))}
+        </div>
+
+        {isFirstPage && totalCount > items.length && (
+          <div class="text-center pt-6">
+            <button
+              id="load-more-category-news"
+              type="button"
+              style="display: none;"
+              class="px-8 py-3.5 rounded-xl bg-dark-card/90 text-white font-semibold text-sm border border-dark-border hover:border-neon-cyan/40 hover:bg-dark-hover transition-all duration-300 hover:-translate-y-0.5 inline-flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait"
+              data-total={totalCount}
+              data-loaded={items.length}
+              data-step={pageSize}
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+              </svg>
+              <span data-load-more-label>تحميل المزيد</span>
+              <span class="text-xs text-gray-400" id="load-more-category-count">
+                ({totalCount - items.length} متبقي)
+              </span>
+            </button>
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <nav
+            id={isFirstPage ? 'category-static-pagination' : undefined}
+            aria-label="تصفح صفحات التصنيف"
+            class="flex items-center justify-center flex-wrap gap-3 pt-4"
+          >
+            {prevHref && (
+              <a
+                href={prevHref}
+                rel="prev"
+                class="px-5 py-2.5 rounded-xl bg-dark-card/90 text-white font-semibold text-sm border border-dark-border hover:border-neon-cyan/40 hover:bg-dark-hover transition-all"
+              >
+                الصفحة السابقة
+              </a>
+            )}
+
+            <span class="text-xs sm:text-sm text-gray-400 px-3">
+              صفحة {currentPage} من {totalPages}
+            </span>
+
+            {nextHref && (
+              <a
+                href={nextHref}
+                rel="next"
+                class="px-5 py-2.5 rounded-xl bg-dark-card/90 text-neon-cyan font-semibold text-sm border border-neon-cyan/30 hover:border-neon-cyan/60 hover:bg-dark-hover transition-all"
+              >
+                الصفحة التالية ({currentPage + 1})
+              </a>
+            )}
+          </nav>
+        )}
+      </>
+    ) : (
+      <div class="glass-card p-12 text-center text-gray-400">
+        لا توجد أخبار حالياً تحت تصنيف "{category}".
+      </div>
+    )}
+  </div>
+</BaseLayout>

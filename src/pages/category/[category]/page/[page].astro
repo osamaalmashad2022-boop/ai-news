@@ -1,0 +1,32 @@
+---
+import { getCollection } from 'astro:content';
+import CategoryArchive from '../../../../components/CategoryArchive.astro';
+import { CATEGORIES } from '../../../../shared/constants.mjs';
+import { CATEGORY_PAGE_SIZE, getSortedCategoryNews, sliceCategoryPage } from '../../../../shared/categories.mjs';
+
+export async function getStaticPaths() {
+  const allNews = await getCollection('news');
+  const paths: Array<{ params: { category: string; page: string }; props: { category: string; pageNum: number } }> = [];
+
+  for (const cat of CATEGORIES) {
+    const sorted = getSortedCategoryNews(allNews, cat);
+    const totalPages = Math.max(1, Math.ceil(sorted.length / CATEGORY_PAGE_SIZE));
+
+    for (let pageNum = 2; pageNum <= totalPages; pageNum++) {
+      paths.push({
+        params: { category: cat, page: String(pageNum) },
+        props: { category: cat, pageNum },
+      });
+    }
+  }
+
+  return paths;
+}
+
+const { category, pageNum } = Astro.props;
+const allNews = await getCollection('news');
+const sortedNews = getSortedCategoryNews(allNews, category);
+const pageData = sliceCategoryPage(sortedNews, pageNum, CATEGORY_PAGE_SIZE);
+---
+
+<CategoryArchive category={category} {...pageData} />

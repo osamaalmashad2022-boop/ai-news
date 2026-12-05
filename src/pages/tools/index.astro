@@ -5,7 +5,8 @@ import ToolCard from '../../components/ToolCard.astro';
 
 const allTools = await getCollection('tools');
 const sortedTools = allTools.sort((a, b) => b.data.addedAt.getTime() - a.data.addedAt.getTime());
-const INITIAL_COUNT = 12;
+const INITIAL_COUNT = 24;
+const initialTools = sortedTools.slice(0, INITIAL_COUNT);
 ---
 
 <BaseLayout title="دليل أدوات الذكاء الاصطناعي - نبض الذكاء AI" description="دليل شامل ومحدث لأهم وتطبيقات ومواقع الذكاء الاصطناعي في مختلف المجالات">
@@ -22,46 +23,49 @@ const INITIAL_COUNT = 12;
 
     <!-- Pricing Filter -->
     <div class="pricing-filter flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none no-scrollbar py-4">
-      <button type="button" data-pricing="all" class="pricing-btn active-pricing whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-neon-purple/20 text-neon-purple border border-neon-purple/40 shadow-sm shadow-neon-purple/10 transition-all duration-300 cursor-pointer">
+      <button type="button" data-pricing="all" aria-pressed="true" class="pricing-btn active-pricing whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-neon-purple/20 text-neon-purple border border-neon-purple/40 shadow-sm shadow-neon-purple/10 transition-all duration-300 cursor-pointer">
         الكل
       </button>
-      <button type="button" data-pricing="free" class="pricing-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover transition-all duration-300 cursor-pointer">
+      <button type="button" data-pricing="free" aria-pressed="false" class="pricing-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover transition-all duration-300 cursor-pointer">
         🟢 مجاني
       </button>
-      <button type="button" data-pricing="freemium" class="pricing-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover transition-all duration-300 cursor-pointer">
+      <button type="button" data-pricing="freemium" aria-pressed="false" class="pricing-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover transition-all duration-300 cursor-pointer">
         🟡 فريميوم
       </button>
-      <button type="button" data-pricing="paid" class="pricing-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover transition-all duration-300 cursor-pointer">
+      <button type="button" data-pricing="paid" aria-pressed="false" class="pricing-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover transition-all duration-300 cursor-pointer">
         🔴 مدفوع
       </button>
     </div>
 
-    <!-- Tools Grid -->
-    <div class="tools-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-      {sortedTools.map((tool, index) => (
-        <div class:list={[index >= INITIAL_COUNT && 'hidden load-more-tool']}>
-          <ToolCard tool={tool} />
-        </div>
+    <!-- Tools Grid (Initial SSR batch; Load More & Pricing Filter hydrate from /data/tools.json) -->
+    <div
+      class="tools-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+      data-tools-json="/data/tools.json"
+      data-initial-count={initialTools.length}
+      data-step={INITIAL_COUNT}
+    >
+      {initialTools.map((tool) => (
+        <ToolCard tool={tool} />
       ))}
     </div>
 
     <!-- Load More Button -->
-    {sortedTools.length > INITIAL_COUNT && (
+    {sortedTools.length > initialTools.length && (
       <div class="text-center pt-6">
         <button
           id="load-more-tools"
           type="button"
-          class="px-8 py-3.5 rounded-xl bg-dark-card/90 text-white font-semibold text-sm border border-dark-border hover:border-neon-purple/40 hover:bg-dark-hover transition-all duration-300 hover:-translate-y-0.5 inline-flex items-center gap-2"
+          class="px-8 py-3.5 rounded-xl bg-dark-card/90 text-white font-semibold text-sm border border-dark-border hover:border-neon-purple/40 hover:bg-dark-hover transition-all duration-300 hover:-translate-y-0.5 inline-flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait"
           data-total={sortedTools.length}
-          data-loaded={INITIAL_COUNT}
-          data-step="12"
+          data-loaded={initialTools.length}
+          data-step={INITIAL_COUNT}
         >
-          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
           </svg>
-          <span>تحميل المزيد</span>
+          <span data-load-more-label>تحميل المزيد</span>
           <span class="text-xs text-gray-400" id="load-more-tools-count">
-            ({sortedTools.length - INITIAL_COUNT} متبقي)
+            ({sortedTools.length - initialTools.length} متبقي)
           </span>
         </button>
       </div>
@@ -70,82 +74,431 @@ const INITIAL_COUNT = 12;
 </BaseLayout>
 
 <script>
-  document.addEventListener('astro:page-load', () => {
-    // ─── Pricing Filter ───
-    const pricingBtns = document.querySelectorAll('.pricing-btn');
-    const toolsGrid = document.querySelector('.tools-grid');
+  import { isValidTag } from '../../shared/tags.mjs';
 
-    pricingBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pricing = btn.getAttribute('data-pricing');
+  interface ToolFeedItem {
+    slug: string;
+    name: string;
+    description: string;
+    category: string;
+    url: string;
+    pricing: 'free' | 'freemium' | 'paid';
+    tags?: string[];
+    addedAt: string;
+    logo?: string;
+  }
 
-        // Update active states
-        pricingBtns.forEach((b) => {
-          b.classList.remove('bg-neon-purple/20', 'text-neon-purple', 'border-neon-purple/40', 'shadow-sm', 'shadow-neon-purple/10', 'active-pricing');
-          b.classList.add('bg-dark-card/60', 'text-gray-400', 'border-dark-border/60');
-        });
-        btn.classList.remove('bg-dark-card/60', 'text-gray-400', 'border-dark-border/60');
-        btn.classList.add('bg-neon-purple/20', 'text-neon-purple', 'border-neon-purple/40', 'shadow-sm', 'shadow-neon-purple/10', 'active-pricing');
+  const PRICING_MAP: Record<ToolFeedItem['pricing'], { label: string; style: string }> = {
+    free: { label: 'مجاني 100%', style: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' },
+    freemium: { label: 'مجاني مع خيارات مدفوعة', style: 'bg-amber-500/10 text-amber-400 border-amber-500/30' },
+    paid: { label: 'مدفوع', style: 'bg-rose-500/10 text-rose-400 border-rose-500/30' },
+  };
 
-        if (!toolsGrid) return;
+  const ACTIVE_PRICING_CLASSES = [
+    'bg-neon-purple/20',
+    'text-neon-purple',
+    'border-neon-purple/40',
+    'shadow-sm',
+    'shadow-neon-purple/10',
+    'active-pricing',
+  ];
+  const INACTIVE_PRICING_CLASSES = ['bg-dark-card/60', 'text-gray-400', 'border-dark-border/60'];
 
-        // Filter cards — look inside wrappers
-        const wrappers = toolsGrid.querySelectorAll(':scope > div');
-        wrappers.forEach((wrapper) => {
-          const card = wrapper.querySelector('[data-pricing]');
-          if (!card) return;
+  const toolsFetchCache = new Map<string, Promise<ToolFeedItem[]>>();
 
-          const cardPricing = card.getAttribute('data-pricing');
-          const shouldShow = pricing === 'all' || cardPricing === pricing;
-          const el = wrapper as HTMLElement;
+  function fetchToolsDataset(jsonUrl: string): Promise<ToolFeedItem[]> {
+    const existing = toolsFetchCache.get(jsonUrl);
+    if (existing) return existing;
 
-          if (shouldShow) {
-            el.style.display = '';
-            el.classList.remove('hidden');
-          } else {
-            el.style.display = 'none';
-          }
-        });
+    const promise = fetch(jsonUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<ToolFeedItem[]>;
+      })
+      .catch((err) => {
+        toolsFetchCache.delete(jsonUrl);
+        throw err;
       });
+
+    toolsFetchCache.set(jsonUrl, promise);
+    return promise;
+  }
+
+  function isSafeHttpUrl(raw?: string): raw is string {
+    if (!raw) return false;
+    try {
+      const u = new URL(raw);
+      return u.protocol === 'https:' || u.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+
+  function isSafeAssetUrl(raw?: string): raw is string {
+    if (!raw) return false;
+    if (raw.startsWith('/')) return true;
+    return isSafeHttpUrl(raw);
+  }
+
+  function getFaviconUrl(toolUrl: string): string | null {
+    try {
+      const domain = new URL(toolUrl).hostname;
+      return `https://www.google.com/s2/favicons?domain=${domain}&sz=64`;
+    } catch {
+      return null;
+    }
+  }
+
+  function createIconFallback(src: string, alt: string, initial: string, imgClass: string): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'w-10 h-10 rounded-xl bg-dark-surface p-1.5 border border-dark-border flex items-center justify-center overflow-hidden flex-shrink-0';
+
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = alt;
+    img.className = imgClass;
+    img.loading = 'lazy';
+
+    const fallback = document.createElement('span');
+    fallback.className = 'hidden text-neon-cyan font-bold font-heading text-lg';
+    fallback.textContent = initial;
+
+    img.addEventListener('error', () => {
+      img.style.display = 'none';
+      fallback.classList.remove('hidden');
     });
 
-    // ─── Load More ───
-    const loadMoreBtn = document.getElementById('load-more-tools');
-    if (!loadMoreBtn) return;
+    box.appendChild(img);
+    box.appendChild(fallback);
+    return box;
+  }
 
-    loadMoreBtn.addEventListener('click', () => {
-      const step = parseInt(loadMoreBtn.getAttribute('data-step') || '12');
-      let loaded = parseInt(loadMoreBtn.getAttribute('data-loaded') || '12');
-      const total = parseInt(loadMoreBtn.getAttribute('data-total') || '0');
+  function createToolCardElement(tool: ToolFeedItem, nowMs = Date.now()): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'glass-card p-6 flex flex-col justify-between space-y-4 group';
+    card.setAttribute('data-slug', tool.slug);
+    card.setAttribute('data-category', tool.category);
+    card.setAttribute('data-pricing', tool.pricing);
+    card.setAttribute('data-added-at', tool.addedAt);
 
-      const hiddenItems = document.querySelectorAll('.load-more-tool.hidden');
-      const toShow = Array.from(hiddenItems).slice(0, step);
+    const addedMs = new Date(tool.addedAt).getTime();
+    const diffHours = Number.isNaN(addedMs)
+      ? 999
+      : Math.floor(Math.max(0, nowMs - addedMs) / (1000 * 60 * 60));
+    const isRecent = diffHours < 48;
 
-      toShow.forEach((item, i) => {
-        item.classList.remove('hidden');
-        const el = item as HTMLElement;
-        el.style.opacity = '0';
-        el.style.transform = 'translateY(20px)';
+    const top = document.createElement('div');
+    top.className = 'space-y-3';
 
-        setTimeout(() => {
-          el.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
-          el.style.opacity = '1';
-          el.style.transform = 'translateY(0)';
-        }, i * 50);
+    const header = document.createElement('div');
+    header.className = 'flex items-start justify-between gap-3';
+
+    const brand = document.createElement('div');
+    brand.className = 'flex items-center gap-3';
+
+    const initial = tool.name.trim().charAt(0) || 'A';
+    const faviconUrl = getFaviconUrl(tool.url);
+
+    if (isSafeAssetUrl(tool.logo)) {
+      brand.appendChild(createIconFallback(tool.logo, tool.name, initial, 'w-full h-full object-contain rounded-lg'));
+    } else if (faviconUrl) {
+      brand.appendChild(createIconFallback(faviconUrl, tool.name, initial, 'w-6 h-6'));
+    } else {
+      const outer = document.createElement('div');
+      outer.className = 'w-10 h-10 rounded-xl bg-gradient-to-br from-neon-blue to-neon-purple p-[1px] flex-shrink-0';
+      const inner = document.createElement('div');
+      inner.className = 'w-full h-full bg-dark-surface rounded-[11px] flex items-center justify-center text-neon-cyan font-bold font-heading';
+      inner.textContent = initial;
+      outer.appendChild(inner);
+      brand.appendChild(outer);
+    }
+
+    const titleWrap = document.createElement('div');
+    const h3 = document.createElement('h3');
+    h3.className = 'font-heading font-bold text-lg text-white group-hover:text-neon-cyan transition-colors';
+    const titleLink = document.createElement('a');
+    titleLink.href = `/tools/${tool.slug}`;
+    titleLink.textContent = tool.name;
+    h3.appendChild(titleLink);
+    titleWrap.appendChild(h3);
+
+    const catEl = document.createElement('span');
+    catEl.className = 'text-xs text-gray-400';
+    catEl.textContent = tool.category;
+    titleWrap.appendChild(catEl);
+    brand.appendChild(titleWrap);
+    header.appendChild(brand);
+
+    const badgesCol = document.createElement('div');
+    badgesCol.className = 'flex flex-col items-end gap-1.5';
+
+    const pricingInfo = PRICING_MAP[tool.pricing] || PRICING_MAP.free;
+    const pricingBadge = document.createElement('span');
+    pricingBadge.className = `text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${pricingInfo.style}`;
+    pricingBadge.textContent = pricingInfo.label;
+    badgesCol.appendChild(pricingBadge);
+
+    const recentBadge = document.createElement('span');
+    recentBadge.setAttribute('data-recent-badge', '');
+    recentBadge.className = `text-[10px] font-bold px-2 py-0.5 rounded-full bg-neon-purple/20 text-neon-purple border border-neon-purple/40 animate-pulse ${isRecent ? '' : 'hidden'}`;
+    recentBadge.textContent = 'مضاف حديثاً';
+    badgesCol.appendChild(recentBadge);
+
+    header.appendChild(badgesCol);
+    top.appendChild(header);
+
+    const desc = document.createElement('p');
+    desc.className = 'text-gray-300 text-sm line-clamp-3 leading-relaxed';
+    desc.textContent = tool.description;
+    top.appendChild(desc);
+
+    const tags = Array.isArray(tool.tags) ? tool.tags : [];
+    if (tags.length > 0) {
+      const tagsWrap = document.createElement('div');
+      tagsWrap.className = 'flex flex-wrap gap-1.5 pt-1';
+      for (const tag of tags) {
+        if (!tag) continue;
+        if (isValidTag(tag)) {
+          const tagLink = document.createElement('a');
+          tagLink.href = `/tag/${encodeURIComponent(tag)}`;
+          tagLink.className = 'text-[11px] px-2 py-0.5 rounded-md bg-dark-surface text-gray-400 border border-dark-border/60 hover:text-white transition-colors';
+          tagLink.textContent = `#${tag}`;
+          tagsWrap.appendChild(tagLink);
+        } else {
+          const tagSpan = document.createElement('span');
+          tagSpan.className = 'text-[11px] px-2 py-0.5 rounded-md bg-dark-surface text-gray-400 border border-dark-border/60';
+          tagSpan.textContent = `#${tag}`;
+          tagsWrap.appendChild(tagSpan);
+        }
+      }
+      if (tagsWrap.childNodes.length > 0) {
+        top.appendChild(tagsWrap);
+      }
+    }
+
+    card.appendChild(top);
+
+    const footer = document.createElement('div');
+    footer.className = 'pt-4 border-t border-dark-border/40 flex items-center justify-between';
+
+    const detailsLink = document.createElement('a');
+    detailsLink.href = `/tools/${tool.slug}`;
+    detailsLink.className = 'text-xs font-medium text-gray-400 hover:text-white transition-colors';
+    detailsLink.textContent = 'التفاصيل';
+    footer.appendChild(detailsLink);
+
+    const visitLink = document.createElement('a');
+    visitLink.href = isSafeHttpUrl(tool.url) ? tool.url : `/tools/${tool.slug}`;
+    if (isSafeHttpUrl(tool.url)) {
+      visitLink.target = '_blank';
+      visitLink.rel = 'noopener noreferrer';
+    }
+    visitLink.className = 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-neon-blue/10 text-neon-cyan border border-neon-blue/30 text-xs font-semibold hover:bg-neon-blue/20 transition-all';
+
+    const visitText = document.createElement('span');
+    visitText.textContent = 'زيارة الأداة';
+    visitLink.appendChild(visitText);
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'w-3.5 h-3.5');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('d', 'M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14');
+    svg.appendChild(path);
+    visitLink.appendChild(svg);
+
+    footer.appendChild(visitLink);
+    card.appendChild(footer);
+    return card;
+  }
+
+  function animateToolCardIn(el: HTMLElement, delayMs: number) {
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(16px)';
+    setTimeout(() => {
+      el.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
+      el.style.opacity = '1';
+      el.style.transform = 'translateY(0)';
+    }, delayMs);
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    const toolsGrid = document.querySelector<HTMLElement>('.tools-grid[data-tools-json]');
+    if (!toolsGrid || toolsGrid.dataset.bound === '1') return;
+    toolsGrid.dataset.bound = '1';
+
+    const jsonUrl = toolsGrid.getAttribute('data-tools-json') || '/data/tools.json';
+    const step = Math.max(1, parseInt(toolsGrid.getAttribute('data-step') || '24', 10));
+    const initialCount = parseInt(
+      toolsGrid.getAttribute('data-initial-count') || String(toolsGrid.children.length),
+      10
+    );
+
+    const pricingBtns = document.querySelectorAll<HTMLButtonElement>('.pricing-btn');
+    const loadMoreBtn = document.getElementById('load-more-tools') as HTMLButtonElement | null;
+    const countEl = document.getElementById('load-more-tools-count');
+    const labelEl = loadMoreBtn?.querySelector<HTMLElement>('[data-load-more-label]') || null;
+    const defaultLabel = labelEl?.textContent || 'تحميل المزيد';
+
+    const renderedSlugs = new Set<string>();
+    toolsGrid.querySelectorAll<HTMLElement>('[data-slug]').forEach((card) => {
+      const slug = card.getAttribute('data-slug');
+      if (slug) renderedSlugs.add(slug);
+    });
+
+    let activePricing = 'all';
+    let displayedCount = renderedSlugs.size || initialCount;
+    let lastRemaining = Math.max(
+      0,
+      parseInt(loadMoreBtn?.getAttribute('data-total') || String(displayedCount), 10) - displayedCount
+    );
+    let requestId = 0;
+
+    const filterTools = (allTools: ToolFeedItem[], pricingFilter = activePricing) => {
+      if (pricingFilter === 'all') return allTools;
+      return allTools.filter((t) => t.pricing === pricingFilter);
+    };
+
+    const setActivePricingButton = (activeBtn: HTMLButtonElement) => {
+      pricingBtns.forEach((b) => {
+        b.classList.remove(...ACTIVE_PRICING_CLASSES);
+        b.classList.add(...INACTIVE_PRICING_CLASSES);
+        b.setAttribute('aria-pressed', 'false');
       });
+      activeBtn.classList.remove(...INACTIVE_PRICING_CLASSES);
+      activeBtn.classList.add(...ACTIVE_PRICING_CLASSES);
+      activeBtn.setAttribute('aria-pressed', 'true');
+    };
 
-      loaded += toShow.length;
-      loadMoreBtn.setAttribute('data-loaded', loaded.toString());
-
-      const remaining = total - loaded;
-      const countEl = document.getElementById('load-more-tools-count');
+    const updateButtonState = (totalMatching: number, remainingOverride?: number) => {
+      if (!loadMoreBtn) return;
+      const remaining =
+        remainingOverride !== undefined ? Math.max(0, remainingOverride) : Math.max(0, totalMatching - displayedCount);
+      lastRemaining = remaining;
+      loadMoreBtn.setAttribute('data-loaded', String(displayedCount));
+      loadMoreBtn.setAttribute('data-total', String(totalMatching));
       if (countEl) {
         countEl.textContent = `(${remaining} متبقي)`;
       }
-
-      if (remaining <= 0) {
-        loadMoreBtn.style.display = 'none';
+      loadMoreBtn.style.display = remaining > 0 ? '' : 'none';
+      loadMoreBtn.disabled = false;
+      if (labelEl) {
+        labelEl.textContent = defaultLabel;
       }
+    };
+
+    const renderEmptyState = (show: boolean) => {
+      let emptyState = toolsGrid.querySelector<HTMLElement>('.filter-empty-state');
+      if (show) {
+        if (!emptyState) {
+          emptyState = document.createElement('div');
+          emptyState.className = 'filter-empty-state col-span-full glass-card p-12 text-center text-gray-400';
+          emptyState.textContent = 'لا توجد أدوات مطابقة لهذا النوع من التسعير';
+          toolsGrid.appendChild(emptyState);
+        }
+        emptyState.style.display = '';
+      } else if (emptyState) {
+        emptyState.style.display = 'none';
+      }
+    };
+
+    const showErrorBanner = (message: string) => {
+      let errBanner = toolsGrid.querySelector<HTMLElement>('.feed-error-state');
+      if (!errBanner) {
+        errBanner = document.createElement('div');
+        errBanner.className = 'feed-error-state col-span-full glass-card p-6 text-center text-rose-400 text-sm';
+        toolsGrid.appendChild(errBanner);
+      }
+      errBanner.textContent = message;
+    };
+
+    pricingBtns.forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const requestedPricing = btn.getAttribute('data-pricing') || 'all';
+        const reqId = ++requestId;
+
+        if (loadMoreBtn) {
+          loadMoreBtn.disabled = true;
+          if (labelEl) labelEl.textContent = 'جاري التصفية...';
+        }
+
+        try {
+          const allTools = await fetchToolsDataset(jsonUrl);
+          if (reqId !== requestId) return;
+
+          const matching = filterTools(allTools, requestedPricing);
+          const firstBatch = matching.slice(0, step);
+          const nowMs = Date.now();
+          const fragment = document.createDocumentFragment();
+
+          firstBatch.forEach((tool, i) => {
+            const card = createToolCardElement(tool, nowMs);
+            animateToolCardIn(card, i * 25);
+            fragment.appendChild(card);
+          });
+
+          activePricing = requestedPricing;
+          setActivePricingButton(btn);
+          toolsGrid.replaceChildren(fragment);
+          renderedSlugs.clear();
+          firstBatch.forEach((tool) => renderedSlugs.add(tool.slug));
+          displayedCount = firstBatch.length;
+          renderEmptyState(matching.length === 0);
+          updateButtonState(matching.length, Math.max(0, matching.length - firstBatch.length));
+        } catch {
+          if (reqId !== requestId) return;
+          if (loadMoreBtn) {
+            loadMoreBtn.disabled = false;
+            loadMoreBtn.style.display = lastRemaining > 0 ? '' : 'none';
+            if (labelEl) labelEl.textContent = defaultLabel;
+          }
+          showErrorBanner('تعذر تحميل بيانات الأدوات. يرجى المحاولة مرة أخرى.');
+        }
+      });
     });
+
+    if (loadMoreBtn) {
+      loadMoreBtn.addEventListener('click', async () => {
+        const reqId = ++requestId;
+        const requestedPricing = activePricing;
+        loadMoreBtn.disabled = true;
+        if (labelEl) labelEl.textContent = 'جاري التحميل...';
+
+        try {
+          const allTools = await fetchToolsDataset(jsonUrl);
+          if (reqId !== requestId || requestedPricing !== activePricing) return;
+
+          const matching = filterTools(allTools, requestedPricing);
+          const unseenMatching = matching.filter((tool) => !renderedSlugs.has(tool.slug));
+          const nextBatch = unseenMatching.slice(0, step);
+          const nowMs = Date.now();
+          const fragment = document.createDocumentFragment();
+
+          nextBatch.forEach((tool, i) => {
+            const card = createToolCardElement(tool, nowMs);
+            animateToolCardIn(card, i * 30);
+            fragment.appendChild(card);
+          });
+
+          toolsGrid.querySelector('.feed-error-state')?.remove();
+          toolsGrid.appendChild(fragment);
+          nextBatch.forEach((tool) => renderedSlugs.add(tool.slug));
+          displayedCount = renderedSlugs.size;
+          const remaining = Math.max(0, unseenMatching.length - nextBatch.length);
+          updateButtonState(displayedCount + remaining, remaining);
+        } catch {
+          if (reqId !== requestId) return;
+          loadMoreBtn.disabled = false;
+          if (labelEl) labelEl.textContent = 'إعادة المحاولة';
+          showErrorBanner('تعذر تحميل المزيد من الأدوات. يرجى المحاولة مرة أخرى.');
+        }
+      });
+    }
   });
 </script>

@@ -1,0 +1,79 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="404 - الصفحة غير موجودة | نبض الذكاء AI"
+  description="عذراً، الصفحة التي تبحث عنها غير موجودة أو تم نقلها. تصفح أحدث أخبار وأدوات الذكاء الاصطناعي."
+  noindex={true}
+>
+  <section class="min-h-[65vh] flex items-center justify-center py-12">
+    <div class="glass-card max-w-2xl w-full p-8 sm:p-12 text-center space-y-8 relative overflow-hidden">
+      <!-- Subtle cyber background accents -->
+      <div class="pointer-events-none absolute -top-24 -right-24 w-56 h-56 rounded-full bg-neon-cyan/10 blur-3xl"></div>
+      <div class="pointer-events-none absolute -bottom-24 -left-24 w-56 h-56 rounded-full bg-neon-purple/10 blur-3xl"></div>
+
+      <!-- Brand Lightning Badge -->
+      <div class="relative flex flex-col items-center gap-4">
+        <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-neon-blue via-neon-cyan to-neon-purple p-[2px] shadow-lg shadow-neon-cyan/20">
+          <div class="w-full h-full bg-dark-surface rounded-[14px] flex items-center justify-center">
+            <svg class="w-8 h-8 text-neon-cyan" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </div>
+        </div>
+
+        <p class="text-7xl sm:text-8xl font-extrabold font-heading gradient-text tracking-wider leading-none" dir="ltr">
+          404
+        </p>
+      </div>
+
+      <!-- Message -->
+      <div class="relative space-y-3">
+        <h1 class="text-2xl sm:text-3xl font-bold font-heading text-white">
+          عذراً، هذه الصفحة غير موجودة
+        </h1>
+        <p class="text-gray-400 text-sm sm:text-base leading-relaxed max-w-md mx-auto">
+          يبدو أن الرابط الذي اتبعته غير صحيح أو أن الصفحة قد تم نقلها. يمكنك العودة إلى الرئيسية أو تصفح الأقسام التالية:
+        </p>
+      </div>
+
+      <!-- Navigation Links -->
+      <div class="relative flex flex-wrap items-center justify-center gap-3 pt-2">
+        <a
+          href="/"
+          class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-neon-cyan to-neon-blue text-black font-semibold text-sm hover:opacity-95 shadow-md shadow-neon-cyan/20 transition-all duration-200"
+        >
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+          </svg>
+          <span>الرئيسية</span>
+        </a>
+
+        <a
+          href="/news"
+          class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-dark-surface text-gray-200 hover:text-neon-cyan border border-dark-border/80 hover:border-neon-cyan/40 font-medium text-sm transition-all duration-200"
+        >
+          <span>الأخبار اليومية</span>
+        </a>
+
+        <a
+          href="/tools"
+          class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-dark-surface text-gray-200 hover:text-neon-purple border border-dark-border/80 hover:border-neon-purple/40 font-medium text-sm transition-all duration-200"
+        >
+          <span>دليل الأدوات</span>
+        </a>
+
+        <a
+          href="/search"
+          class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-dark-surface text-gray-200 hover:text-neon-cyan border border-dark-border/80 hover:border-neon-cyan/40 font-medium text-sm transition-all duration-200"
+        >
+          <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+          </svg>
+          <span>البحث الفوري</span>
+        </a>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

@@ -9,6 +9,7 @@ interface Props {
   description?: string;
   image?: string;
   article?: boolean;
+  noindex?: boolean;
 }
 
 const {
@@ -16,9 +17,12 @@ const {
   description = 'موقع إخباري متخصص في أخبار الذكاء الاصطناعي والأدوات الجديدة، ملخصة باحترافية يومياً من مصادر عالمية موثوقة.',
   image = '/og-image.jpg',
   article = false,
+  noindex = false,
 } = Astro.props;
 
-const canonicalURL = new URL(Astro.url.pathname, Astro.site);
+const siteBase = Astro.site ?? Astro.url;
+const canonicalURL = new URL(Astro.url.pathname, siteBase);
+const ogImageURL = new URL(image, siteBase);
 ---
 
 <!doctype html>
@@ -28,6 +32,7 @@ const canonicalURL = new URL(Astro.url.pathname, Astro.site);
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="generator" content={Astro.generator} />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
 
     <!-- SEO Meta Tags -->
     <title>{title}</title>
@@ -37,17 +42,19 @@ const canonicalURL = new URL(Astro.url.pathname, Astro.site);
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content={article ? 'article' : 'website'} />
+    <meta property="og:locale" content="ar_AR" />
+    <meta property="og:site_name" content="نبض الذكاء" />
     <meta property="og:url" content={canonicalURL} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content={new URL(image, Astro.url)} />
+    <meta property="og:image" content={ogImageURL} />
 
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image" />
     <meta property="twitter:url" content={canonicalURL} />
     <meta property="twitter:title" content={title} />
     <meta property="twitter:description" content={description} />
-    <meta property="twitter:image" content={new URL(image, Astro.url)} />
+    <meta property="twitter:image" content={ogImageURL} />
 
     <!-- RSS Feed link -->
     <link rel="alternate" type="application/rss+xml" title="نبض الذكاء RSS Feed" href="/rss.xml" />

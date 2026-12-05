@@ -4,26 +4,42 @@ import { CATEGORIES } from '../shared/constants.mjs';
 interface Props {
   activeCategory?: string;
   target?: string; // CSS selector of the grid container to filter
+  mode?: 'filter' | 'links'; // 'links' navigates to /category/* or /news on category pages
 }
 
-const { activeCategory = 'الكل', target = '.news-grid' } = Astro.props;
+const { activeCategory = 'الكل', target = '.news-grid', mode = 'filter' } = Astro.props;
 
 const categories = ['الكل', ...CATEGORIES];
+
+const baseBtnClass = 'category-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-300 cursor-pointer';
+const activeBtnClass = 'bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 shadow-sm shadow-neon-cyan/10 active-filter';
+const inactiveBtnClass = 'bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover';
 ---
 
-<div class="category-filter flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none no-scrollbar py-4" data-target={target}>
+<div
+  class="category-filter flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none no-scrollbar py-4"
+  data-target={target}
+  data-mode={mode}
+>
   {categories.map((category) => {
     const isActive = activeCategory === category;
+    const classes = `${baseBtnClass} ${isActive ? activeBtnClass : inactiveBtnClass}`;
+
+    if (mode === 'links') {
+      const href = category === 'الكل' ? '/news' : `/category/${encodeURIComponent(category)}`;
+      return (
+        <a href={href} class={classes} aria-current={isActive ? 'page' : undefined}>
+          {category}
+        </a>
+      );
+    }
 
     return (
       <button
         type="button"
         data-category={category}
-        class={`category-btn whitespace-nowrap px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-300 cursor-pointer ${
-          isActive
-            ? 'bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 shadow-sm shadow-neon-cyan/10 active-filter'
-            : 'bg-dark-card/60 text-gray-400 hover:text-white border border-dark-border/60 hover:bg-dark-hover'
-        }`}
+        class={classes}
+        aria-pressed={isActive ? 'true' : 'false'}
       >
         {category}
       </button>
@@ -32,35 +48,74 @@ const categories = ['الكل', ...CATEGORIES];
 </div>
 
 <script>
+  const ACTIVE_CLASSES = [
+    'bg-neon-cyan/20',
+    'text-neon-cyan',
+    'border-neon-cyan/40',
+    'shadow-sm',
+    'shadow-neon-cyan/10',
+    'active-filter',
+  ];
+  const INACTIVE_CLASSES = ['bg-dark-card/60', 'text-gray-400', 'border-dark-border/60'];
+
+  function setActiveCategoryButton(buttons: NodeListOf<HTMLButtonElement>, activeBtn: HTMLButtonElement) {
+    buttons.forEach((b) => {
+      b.classList.remove(...ACTIVE_CLASSES);
+      b.classList.add(...INACTIVE_CLASSES);
+      b.setAttribute('aria-pressed', 'false');
+    });
+    activeBtn.classList.remove(...INACTIVE_CLASSES);
+    activeBtn.classList.add(...ACTIVE_CLASSES);
+    activeBtn.setAttribute('aria-pressed', 'true');
+  }
+
   document.addEventListener('astro:page-load', () => {
-    document.querySelectorAll('.category-filter').forEach((filterBar) => {
+    document.querySelectorAll<HTMLElement>('.category-filter').forEach((filterBar) => {
+      if (filterBar.getAttribute('data-mode') === 'links') return;
+      if (filterBar.dataset.bound === '1') return;
+      filterBar.dataset.bound = '1';
+
       const targetSelector = filterBar.getAttribute('data-target') || '.news-grid';
-      const buttons = filterBar.querySelectorAll('.category-btn');
+      const buttons = filterBar.querySelectorAll<HTMLButtonElement>('.category-btn');
 
       buttons.forEach((btn) => {
         btn.addEventListener('click', () => {
-          const category = btn.getAttribute('data-category');
-          const grid = document.querySelector(targetSelector);
+          const category = btn.getAttribute('data-category') || 'الكل';
+          const grid = document.querySelector<HTMLElement>(targetSelector);
           if (!grid) return;
 
-          // Update active states
-          buttons.forEach((b) => {
-            b.classList.remove('bg-neon-cyan/20', 'text-neon-cyan', 'border-neon-cyan/40', 'shadow-sm', 'shadow-neon-cyan/10', 'active-filter');
-            b.classList.add('bg-dark-card/60', 'text-gray-400', 'border-dark-border/60');
-          });
-          btn.classList.remove('bg-dark-card/60', 'text-gray-400', 'border-dark-border/60');
-          btn.classList.add('bg-neon-cyan/20', 'text-neon-cyan', 'border-neon-cyan/40', 'shadow-sm', 'shadow-neon-cyan/10', 'active-filter');
+          // Delegate full-dataset filtering when grid is backed by a JSON feed (/news);
+          // active pill UI is committed only when the replacement grid renders.
+          if (grid.hasAttribute('data-news-feed')) {
+            grid.dispatchEvent(
+              new CustomEvent('category-filter:change', {
+                detail: {
+                  category,
+                  commitUI: () => setActiveCategoryButton(buttons, btn),
+                },
+              })
+            );
+            return;
+          }
 
-          // Filter cards
-          const cards = grid.querySelectorAll('[data-category]');
+          setActiveCategoryButton(buttons, btn);
+
+          // Static DOM filtering (e.g. homepage /)
+          const cards = grid.querySelectorAll<HTMLElement>('[data-category]');
           let visibleCount = 0;
 
-          cards.forEach((el) => {
-            const card = el as HTMLElement;
+          cards.forEach((card) => {
             const cardCategory = card.getAttribute('data-category');
             const shouldShow = category === 'الكل' || cardCategory === category;
 
+            // Unwrap/unhide parent wrapper if any legacy wrapper exists
+            const wrapper = card.parentElement && card.parentElement !== grid ? card.parentElement : null;
+
             if (shouldShow) {
+              if (wrapper) {
+                wrapper.classList.remove('hidden');
+                wrapper.style.display = '';
+              }
               card.style.display = '';
               card.style.opacity = '0';
               card.style.transform = 'translateY(10px)';
@@ -72,11 +127,13 @@ const categories = ['الكل', ...CATEGORIES];
               visibleCount++;
             } else {
               card.style.display = 'none';
+              if (wrapper) {
+                wrapper.style.display = 'none';
+              }
             }
           });
 
-          // Show empty state if needed
-          let emptyState = grid.querySelector('.filter-empty-state') as HTMLElement | null;
+          let emptyState = grid.querySelector<HTMLElement>('.filter-empty-state');
           if (visibleCount === 0) {
             if (!emptyState) {
               emptyState = document.createElement('div');

@@ -51,7 +51,7 @@ jobs:
     needs: check-time
     if: needs.check-time.outputs.should_run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -66,20 +66,38 @@ jobs:
         run: npm ci
 
       - name: Run Ingest Script (Fetch + Gemini Summarize)
-        timeout-minutes: 25
+        id: ingest
+        continue-on-error: true
+        # ingest.mjs has an 18-minute soft deadline and 22-minute safety exit,
+        # leaving ample headroom before GitHub kills the step at 26 minutes.
+        timeout-minutes: 26
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: node scripts/ingest.mjs
 
+      - name: Check for Completed Batch Artifacts
+        id: check_changes
+        if: steps.ingest.outcome == 'success' || steps.ingest.outcome == 'failure'
+        run: |
+          find src/content scripts -name '*.tmp' -delete 2>/dev/null || true
+          if [ -n "$(git status --porcelain -- src/content/news/ src/content/tools/ scripts/history.json)" ]; then
+            echo "has_changes=true" >> $GITHUB_OUTPUT
+          else
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+          fi
+
       - name: Deduplicate tools directory
+        if: steps.ingest.outcome == 'success' || (steps.ingest.outcome == 'failure' && steps.check_changes.outputs.has_changes == 'true')
         run: node scripts/dedupe-tools.mjs
 
       - name: Validate content before committing
+        if: steps.ingest.outcome == 'success' || (steps.ingest.outcome == 'failure' && steps.check_changes.outputs.has_changes == 'true')
         run: node scripts/validate.mjs
 
       - name: Commit and push new content files
         id: commit_step
+        if: steps.ingest.outcome == 'success' || (steps.ingest.outcome == 'failure' && steps.check_changes.outputs.has_changes == 'true')
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
@@ -89,18 +107,14 @@ jobs:
             echo "No new news articles to commit today."
           else
             git commit -m "chore(news): auto-update daily AI news articles"
+            # Vercel Git integration automatically deploys every push to main,
+            # so no separate VERCEL_DEPLOY_HOOK call is needed here.
             git push
             echo "committed=true" >> $GITHUB_OUTPUT
           fi
 
-      - name: Trigger Vercel Redeploy
-        if: success() && steps.commit_step.outputs.committed == 'true'
-        env:
-          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+      - name: Fail workflow if ingest failed
+        if: steps.ingest.outcome == 'failure'
         run: |
-          if [ -n "$VERCEL_DEPLOY_HOOK" ]; then
-            curl -s -X POST "$VERCEL_DEPLOY_HOOK"
-            echo "✅ Vercel redeploy triggered."
-          else
-            echo "ℹ️ No VERCEL_DEPLOY_HOOK secret found, skipping redeploy."
-          fi
+          echo "::error::Ingest script failed (for example, Gemini authentication or batch processing error). Any completed batches saved before the failure have been validated and committed."
+          exit 1

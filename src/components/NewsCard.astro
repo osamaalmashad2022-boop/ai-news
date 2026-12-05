@@ -1,5 +1,6 @@
 ---
-import type { CollectionEntry } from 'astro:content';
+import { getCollection, type CollectionEntry } from 'astro:content';
+import { canonicalizeTags, getCanonicalTagMap, isValidTag } from '../shared/tags.mjs';
 
 interface Props {
   news: CollectionEntry<'news'>;
@@ -7,18 +8,22 @@ interface Props {
 }
 
 const { news, featured = false } = Astro.props;
-const { title, summary, category, sourceName, publishedAt, image, importance } = news.data;
+const { title, summary, category, tags = [], sourceName, publishedAt, image, importance } = news.data;
 
+const canonicalTagMap = await getCanonicalTagMap(getCollection, Astro.locals);
+const displayTags = canonicalizeTags(tags, canonicalTagMap, { onlyValid: false }).slice(0, 3);
+
+const pubTime = new Date(publishedAt);
+const publishedIso = pubTime.toISOString();
 const formattedDate = new Intl.DateTimeFormat('ar-EG', {
   year: 'numeric',
   month: 'long',
   day: 'numeric',
-}).format(new Date(publishedAt));
+}).format(pubTime);
 
-// Relative time calculation
+// Initial relative time calculation (refreshed dynamically on astro:page-load)
 const now = new Date();
-const pubTime = new Date(publishedAt);
-const diffMs = now.getTime() - pubTime.getTime();
+const diffMs = Math.max(0, now.getTime() - pubTime.getTime());
 const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
 const diffDays = Math.floor(diffHours / 24);
 
@@ -52,7 +57,9 @@ const importanceLevel = importance || 3;
 
 <article
   class={`glass-card overflow-hidden flex flex-col group ${featured ? 'md:col-span-2 border-neon-cyan/30' : ''}`}
+  data-slug={news.slug}
   data-category={category}
+  data-published-at={publishedIso}
 >
   {image && (
     <div class="relative h-48 sm:h-56 overflow-hidden">
@@ -63,36 +70,40 @@ const importanceLevel = importance || 3;
         loading="lazy"
       />
       <div class="absolute inset-0 bg-gradient-to-t from-dark-card via-dark-card/20 to-transparent"></div>
-      
+
       <!-- Category Badge on Image -->
       <span class={`absolute top-4 right-4 text-xs font-semibold px-3 py-1 rounded-full border backdrop-blur-md transition-all ${badgeStyle}`}>
         {category}
       </span>
 
       <!-- New Badge -->
-      {isNew && (
-        <span class="absolute top-4 left-4 text-[10px] font-bold px-2.5 py-1 rounded-full bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 backdrop-blur-md animate-pulse">
-          جديد
-        </span>
-      )}
+      <span
+        data-new-badge
+        class={`absolute top-4 left-4 text-[10px] font-bold px-2.5 py-1 rounded-full bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 backdrop-blur-md animate-pulse ${isNew ? '' : 'hidden'}`}
+      >
+        جديد
+      </span>
     </div>
   )}
 
   <div class="p-6 flex flex-col flex-grow justify-between space-y-4">
     <div class="space-y-3">
       {!image && (
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <span class={`text-xs font-semibold px-3 py-1 rounded-full border ${badgeStyle}`}>
               {category}
             </span>
-            {isNew && (
-              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 animate-pulse">
-                جديد
-              </span>
-            )}
+            <span
+              data-new-badge
+              class={`text-[10px] font-bold px-2 py-0.5 rounded-full bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 animate-pulse ${isNew ? '' : 'hidden'}`}
+            >
+              جديد
+            </span>
           </div>
-          <span class="text-xs text-gray-400">{relativeTime}</span>
+          <time datetime={publishedIso} data-relative-time class="text-xs text-gray-400">
+            {relativeTime}
+          </time>
         </div>
       )}
 
@@ -105,13 +116,32 @@ const importanceLevel = importance || 3;
       <p class="text-gray-300 text-sm line-clamp-3 leading-relaxed">
         {summary}
       </p>
+
+      {displayTags.length > 0 && (
+        <div class="flex flex-wrap gap-1.5 pt-1">
+          {displayTags.map((tag) =>
+            isValidTag(tag) ? (
+              <a
+                href={`/tag/${encodeURIComponent(tag)}`}
+                class="text-[11px] px-2 py-0.5 rounded-md bg-dark-surface text-gray-400 border border-dark-border/60 hover:text-neon-cyan transition-colors"
+              >
+                #{tag}
+              </a>
+            ) : (
+              <span class="text-[11px] px-2 py-0.5 rounded-md bg-dark-surface text-gray-400 border border-dark-border/60">
+                #{tag}
+              </span>
+            )
+          )}
+        </div>
+      )}
     </div>
 
     <div class="pt-4 border-t border-dark-border/40 flex items-center justify-between text-xs text-gray-400">
       <div class="flex items-center gap-3">
         <!-- Source -->
         <span class="flex items-center gap-1.5">
-          <svg class="w-3.5 h-3.5 text-neon-cyan" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg class="w-3.5 h-3.5 text-neon-cyan" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z" />
           </svg>
           <strong class="text-gray-300 font-medium">{sourceName}</strong>
@@ -137,10 +167,497 @@ const importanceLevel = importance || 3;
 
       <a href={`/news/${news.slug}`} class="inline-flex items-center gap-1 text-neon-cyan hover:underline font-medium">
         <span>قراءة المزيد</span>
-        <svg class="w-4 h-4 rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg class="w-4 h-4 rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3" />
         </svg>
       </a>
     </div>
   </div>
 </article>
+
+<script>
+  import { isValidTag } from '../shared/tags.mjs';
+
+  interface NewsFeedItem {
+    slug: string;
+    title: string;
+    summary: string;
+    category: string;
+    sourceName: string;
+    publishedAt: string;
+    importance: number;
+    tags?: string[];
+    image?: string;
+  }
+
+  const CATEGORY_COLORS: Record<string, string> = {
+    'نماذج لغوية': 'bg-blue-500/10 text-blue-400 border-blue-500/30',
+    'توليد الصور والفيديو': 'bg-purple-500/10 text-purple-400 border-purple-500/30',
+    'الصوت': 'bg-pink-500/10 text-pink-400 border-pink-500/30',
+    'البرمجة': 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
+    'الأبحاث': 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30',
+    'الأعمال والتمويل': 'bg-amber-500/10 text-amber-400 border-amber-500/30',
+    'السياسات والأخلاقيات': 'bg-rose-500/10 text-rose-400 border-rose-500/30',
+    'أدوات وتطبيقات': 'bg-indigo-500/10 text-indigo-400 border-indigo-500/30',
+  };
+
+  const DEFAULT_BADGE_STYLE = 'bg-gray-500/10 text-gray-400 border-gray-500/30';
+  const dateFormatter = new Intl.DateTimeFormat('ar-EG', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  const newsFetchCache = new Map<string, Promise<NewsFeedItem[]>>();
+
+  function computeNewsTiming(isoString: string, nowMs = Date.now()) {
+    const pubTime = new Date(isoString);
+    if (Number.isNaN(pubTime.getTime())) {
+      return { relativeTime: '', isNew: false };
+    }
+    const diffMs = Math.max(0, nowMs - pubTime.getTime());
+    const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+    const diffDays = Math.floor(diffHours / 24);
+
+    let relativeTime: string;
+    if (diffHours < 1) {
+      relativeTime = 'الآن';
+    } else if (diffHours < 24) {
+      relativeTime = `منذ ${diffHours} ساعة`;
+    } else if (diffDays < 7) {
+      relativeTime = `منذ ${diffDays} يوم`;
+    } else {
+      relativeTime = dateFormatter.format(pubTime);
+    }
+
+    return { relativeTime, isNew: diffHours < 24 };
+  }
+
+  function refreshNewsCardTimings(root: ParentNode = document) {
+    const nowMs = Date.now();
+    root.querySelectorAll<HTMLElement>('article[data-published-at]').forEach((card) => {
+      const iso = card.getAttribute('data-published-at');
+      if (!iso) return;
+
+      const { relativeTime, isNew } = computeNewsTiming(iso, nowMs);
+      const timeEl = card.querySelector('[data-relative-time]');
+      if (timeEl && relativeTime) {
+        timeEl.textContent = relativeTime;
+      }
+
+      card.querySelectorAll('[data-new-badge]').forEach((badge) => {
+        badge.classList.toggle('hidden', !isNew);
+      });
+    });
+  }
+
+  function isSafeAssetUrl(raw?: string): raw is string {
+    if (!raw) return false;
+    if (raw.startsWith('/')) return true;
+    try {
+      const u = new URL(raw);
+      return u.protocol === 'https:' || u.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+
+  function createSvgIcon(pathD: string, className: string) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', className);
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('stroke-width', '2');
+    path.setAttribute('d', pathD);
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function createNewsCardElement(item: NewsFeedItem, featured = false, nowMs = Date.now()): HTMLElement {
+    const article = document.createElement('article');
+    article.className = `glass-card overflow-hidden flex flex-col group ${featured ? 'md:col-span-2 border-neon-cyan/30' : ''}`;
+    article.setAttribute('data-slug', item.slug);
+    article.setAttribute('data-category', item.category);
+    article.setAttribute('data-published-at', item.publishedAt);
+
+    const badgeStyle = CATEGORY_COLORS[item.category] || DEFAULT_BADGE_STYLE;
+    const { relativeTime, isNew } = computeNewsTiming(item.publishedAt, nowMs);
+    const hasImage = isSafeAssetUrl(item.image);
+
+    if (hasImage) {
+      const imgWrap = document.createElement('div');
+      imgWrap.className = 'relative h-48 sm:h-56 overflow-hidden';
+
+      const img = document.createElement('img');
+      img.src = item.image!;
+      img.alt = item.title;
+      img.className = 'w-full h-full object-cover group-hover:scale-105 transition-transform duration-500';
+      img.loading = 'lazy';
+      imgWrap.appendChild(img);
+
+      const overlay = document.createElement('div');
+      overlay.className = 'absolute inset-0 bg-gradient-to-t from-dark-card via-dark-card/20 to-transparent';
+      imgWrap.appendChild(overlay);
+
+      const catBadge = document.createElement('span');
+      catBadge.className = `absolute top-4 right-4 text-xs font-semibold px-3 py-1 rounded-full border backdrop-blur-md transition-all ${badgeStyle}`;
+      catBadge.textContent = item.category;
+      imgWrap.appendChild(catBadge);
+
+      const newBadge = document.createElement('span');
+      newBadge.setAttribute('data-new-badge', '');
+      newBadge.className = `absolute top-4 left-4 text-[10px] font-bold px-2.5 py-1 rounded-full bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 backdrop-blur-md animate-pulse ${isNew ? '' : 'hidden'}`;
+      newBadge.textContent = 'جديد';
+      imgWrap.appendChild(newBadge);
+
+      article.appendChild(imgWrap);
+    }
+
+    const body = document.createElement('div');
+    body.className = 'p-6 flex flex-col flex-grow justify-between space-y-4';
+
+    const top = document.createElement('div');
+    top.className = 'space-y-3';
+
+    if (!hasImage) {
+      const metaRow = document.createElement('div');
+      metaRow.className = 'flex items-center justify-between gap-2';
+
+      const badges = document.createElement('div');
+      badges.className = 'flex items-center gap-2';
+
+      const catBadge = document.createElement('span');
+      catBadge.className = `text-xs font-semibold px-3 py-1 rounded-full border ${badgeStyle}`;
+      catBadge.textContent = item.category;
+      badges.appendChild(catBadge);
+
+      const newBadge = document.createElement('span');
+      newBadge.setAttribute('data-new-badge', '');
+      newBadge.className = `text-[10px] font-bold px-2 py-0.5 rounded-full bg-neon-cyan/20 text-neon-cyan border border-neon-cyan/40 animate-pulse ${isNew ? '' : 'hidden'}`;
+      newBadge.textContent = 'جديد';
+      badges.appendChild(newBadge);
+
+      metaRow.appendChild(badges);
+
+      const timeEl = document.createElement('time');
+      timeEl.setAttribute('datetime', item.publishedAt);
+      timeEl.setAttribute('data-relative-time', '');
+      timeEl.className = 'text-xs text-gray-400';
+      timeEl.textContent = relativeTime;
+      metaRow.appendChild(timeEl);
+
+      top.appendChild(metaRow);
+    }
+
+    const h3 = document.createElement('h3');
+    h3.className = `font-heading font-bold text-white group-hover:text-neon-cyan transition-colors leading-snug ${featured ? 'text-xl sm:text-2xl' : 'text-lg'}`;
+    const titleLink = document.createElement('a');
+    titleLink.href = `/news/${item.slug}`;
+    titleLink.textContent = item.title;
+    h3.appendChild(titleLink);
+    top.appendChild(h3);
+
+    const summaryEl = document.createElement('p');
+    summaryEl.className = 'text-gray-300 text-sm line-clamp-3 leading-relaxed';
+    summaryEl.textContent = item.summary;
+    top.appendChild(summaryEl);
+
+    const tags = Array.isArray(item.tags) ? item.tags.slice(0, 3) : [];
+    if (tags.length > 0) {
+      const tagsWrap = document.createElement('div');
+      tagsWrap.className = 'flex flex-wrap gap-1.5 pt-1';
+
+      for (const tag of tags) {
+        if (!tag) continue;
+        if (isValidTag(tag)) {
+          const tagLink = document.createElement('a');
+          tagLink.href = `/tag/${encodeURIComponent(tag)}`;
+          tagLink.className = 'text-[11px] px-2 py-0.5 rounded-md bg-dark-surface text-gray-400 border border-dark-border/60 hover:text-neon-cyan transition-colors';
+          tagLink.textContent = `#${tag}`;
+          tagsWrap.appendChild(tagLink);
+        } else {
+          const tagSpan = document.createElement('span');
+          tagSpan.className = 'text-[11px] px-2 py-0.5 rounded-md bg-dark-surface text-gray-400 border border-dark-border/60';
+          tagSpan.textContent = `#${tag}`;
+          tagsWrap.appendChild(tagSpan);
+        }
+      }
+
+      if (tagsWrap.childNodes.length > 0) {
+        top.appendChild(tagsWrap);
+      }
+    }
+
+    body.appendChild(top);
+
+    const footer = document.createElement('div');
+    footer.className = 'pt-4 border-t border-dark-border/40 flex items-center justify-between text-xs text-gray-400';
+
+    const leftMeta = document.createElement('div');
+    leftMeta.className = 'flex items-center gap-3';
+
+    const sourceWrap = document.createElement('span');
+    sourceWrap.className = 'flex items-center gap-1.5';
+    sourceWrap.appendChild(
+      createSvgIcon(
+        'M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z',
+        'w-3.5 h-3.5 text-neon-cyan'
+      )
+    );
+    const sourceStrong = document.createElement('strong');
+    sourceStrong.className = 'text-gray-300 font-medium';
+    sourceStrong.textContent = item.sourceName;
+    sourceWrap.appendChild(sourceStrong);
+    leftMeta.appendChild(sourceWrap);
+
+    const importanceLevel = item.importance || 3;
+    const dotsWrap = document.createElement('span');
+    dotsWrap.className = 'flex items-center gap-0.5';
+    dotsWrap.title = `أهمية: ${importanceLevel}/5`;
+    for (let i = 0; i < 5; i++) {
+      const dot = document.createElement('span');
+      const dotColor =
+        i < importanceLevel
+          ? importanceLevel >= 4
+            ? 'bg-neon-cyan'
+            : importanceLevel >= 2
+              ? 'bg-amber-400'
+              : 'bg-gray-500'
+          : 'bg-dark-border';
+      dot.className = `w-1.5 h-1.5 rounded-full ${dotColor}`;
+      dotsWrap.appendChild(dot);
+    }
+    leftMeta.appendChild(dotsWrap);
+    footer.appendChild(leftMeta);
+
+    const readMore = document.createElement('a');
+    readMore.href = `/news/${item.slug}`;
+    readMore.className = 'inline-flex items-center gap-1 text-neon-cyan hover:underline font-medium';
+    const readText = document.createElement('span');
+    readText.textContent = 'قراءة المزيد';
+    readMore.appendChild(readText);
+    readMore.appendChild(createSvgIcon('M14 5l7 7m0 0l-7 7m7-7H3', 'w-4 h-4 rotate-180'));
+    footer.appendChild(readMore);
+
+    body.appendChild(footer);
+    article.appendChild(body);
+    return article;
+  }
+
+  function fetchNewsDataset(jsonUrl: string): Promise<NewsFeedItem[]> {
+    const existing = newsFetchCache.get(jsonUrl);
+    if (existing) return existing;
+
+    const promise = fetch(jsonUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json() as Promise<NewsFeedItem[]>;
+      })
+      .catch((err) => {
+        newsFetchCache.delete(jsonUrl);
+        throw err;
+      });
+
+    newsFetchCache.set(jsonUrl, promise);
+    return promise;
+  }
+
+  function animateCardIn(el: HTMLElement, delayMs: number) {
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(16px)';
+    setTimeout(() => {
+      el.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
+      el.style.opacity = '1';
+      el.style.transform = 'translateY(0)';
+    }, delayMs);
+  }
+
+  function initNewsFeeds() {
+    document.querySelectorAll<HTMLElement>('[data-news-feed]').forEach((feed) => {
+      if (feed.dataset.bound === '1') return;
+      feed.dataset.bound = '1';
+
+      const jsonUrl = feed.getAttribute('data-json-url') || '/data/news.json';
+      const fixedCategory = feed.getAttribute('data-category') || '';
+      const step = Math.max(1, parseInt(feed.getAttribute('data-step') || '24', 10));
+      const initialCount = parseInt(
+        feed.getAttribute('data-initial-count') || String(feed.querySelectorAll('article').length),
+        10
+      );
+      const loadMoreSel = feed.getAttribute('data-load-more') || '';
+      const countSel = feed.getAttribute('data-count-el') || '';
+      const staticPaginationSel = feed.getAttribute('data-static-pagination') || '';
+
+      const loadMoreBtn = loadMoreSel ? document.querySelector<HTMLButtonElement>(loadMoreSel) : null;
+      const countEl = countSel ? document.querySelector<HTMLElement>(countSel) : null;
+      const staticPaginationEl = staticPaginationSel
+        ? document.querySelector<HTMLElement>(staticPaginationSel)
+        : null;
+      const labelEl = loadMoreBtn?.querySelector<HTMLElement>('[data-load-more-label]') || null;
+      const defaultLabel = labelEl?.textContent || 'تحميل المزيد';
+
+      const renderedSlugs = new Set<string>();
+      feed.querySelectorAll<HTMLElement>('article').forEach((card) => {
+        const slug = card.getAttribute('data-slug');
+        if (slug) renderedSlugs.add(slug);
+      });
+
+      let activeCategory = fixedCategory || 'الكل';
+      let displayedCount = renderedSlugs.size || initialCount;
+      let lastRemaining = Math.max(
+        0,
+        parseInt(loadMoreBtn?.getAttribute('data-total') || String(displayedCount), 10) - displayedCount
+      );
+      let requestId = 0;
+
+      // Progressive enhancement: show interactive Load More and hide static fallback links once JS binds
+      if (loadMoreBtn) {
+        loadMoreBtn.style.display = lastRemaining > 0 ? '' : 'none';
+      }
+      if (staticPaginationEl) {
+        staticPaginationEl.style.display = 'none';
+      }
+
+      const updateButtonState = (totalMatching: number, remainingOverride?: number) => {
+        if (!loadMoreBtn) return;
+        const remaining =
+          remainingOverride !== undefined ? Math.max(0, remainingOverride) : Math.max(0, totalMatching - displayedCount);
+        lastRemaining = remaining;
+        loadMoreBtn.setAttribute('data-loaded', String(displayedCount));
+        loadMoreBtn.setAttribute('data-total', String(totalMatching));
+        if (countEl) {
+          countEl.textContent = `(${remaining} متبقي)`;
+        }
+        loadMoreBtn.style.display = remaining > 0 ? '' : 'none';
+        loadMoreBtn.disabled = false;
+        if (labelEl) {
+          labelEl.textContent = defaultLabel;
+        }
+      };
+
+      const filterItems = (allItems: NewsFeedItem[], categoryFilter = activeCategory) => {
+        if (!categoryFilter || categoryFilter === 'الكل') return allItems;
+        return allItems.filter((item) => item.category === categoryFilter);
+      };
+
+      const showErrorBanner = (message: string) => {
+        let errBanner = feed.querySelector<HTMLElement>('.feed-error-state');
+        if (!errBanner) {
+          errBanner = document.createElement('div');
+          errBanner.className = 'feed-error-state col-span-full glass-card p-6 text-center text-rose-400 text-sm';
+          feed.appendChild(errBanner);
+        }
+        errBanner.textContent = message;
+      };
+
+      const renderEmptyState = (show: boolean) => {
+        let emptyState = feed.querySelector<HTMLElement>('.filter-empty-state');
+        if (show) {
+          if (!emptyState) {
+            emptyState = document.createElement('div');
+            emptyState.className = 'filter-empty-state col-span-full glass-card p-12 text-center text-gray-400';
+            emptyState.textContent = 'لا توجد نتائج في هذا التصنيف';
+            feed.appendChild(emptyState);
+          }
+          emptyState.style.display = '';
+        } else if (emptyState) {
+          emptyState.style.display = 'none';
+        }
+      };
+
+      if (loadMoreBtn) {
+        loadMoreBtn.addEventListener('click', async () => {
+          const reqId = ++requestId;
+          const requestedCategory = activeCategory;
+          loadMoreBtn.disabled = true;
+          if (labelEl) labelEl.textContent = 'جاري التحميل...';
+
+          try {
+            const allItems = await fetchNewsDataset(jsonUrl);
+            if (reqId !== requestId || requestedCategory !== activeCategory) return;
+
+            const matching = filterItems(allItems, requestedCategory);
+            const unseenMatching = matching.filter((item) => !renderedSlugs.has(item.slug));
+            const nextBatch = unseenMatching.slice(0, step);
+            const nowMs = Date.now();
+            const fragment = document.createDocumentFragment();
+
+            nextBatch.forEach((item, i) => {
+              const card = createNewsCardElement(item, false, nowMs);
+              animateCardIn(card, i * 30);
+              fragment.appendChild(card);
+            });
+
+            feed.querySelector('.feed-error-state')?.remove();
+            feed.appendChild(fragment);
+            nextBatch.forEach((item) => renderedSlugs.add(item.slug));
+            displayedCount = renderedSlugs.size;
+            const remaining = Math.max(0, unseenMatching.length - nextBatch.length);
+            updateButtonState(displayedCount + remaining, remaining);
+          } catch {
+            if (reqId !== requestId) return;
+            loadMoreBtn.disabled = false;
+            if (labelEl) labelEl.textContent = 'إعادة المحاولة';
+            showErrorBanner('تعذر تحميل المزيد من الأخبار. يرجى المحاولة مرة أخرى.');
+          }
+        });
+      }
+
+      feed.addEventListener('category-filter:change', async (event) => {
+        const detail = (event as CustomEvent<{ category?: string; commitUI?: () => void }>).detail;
+        const requestedCategory = detail?.category || 'الكل';
+        const reqId = ++requestId;
+
+        if (loadMoreBtn) {
+          loadMoreBtn.disabled = true;
+          if (labelEl) labelEl.textContent = 'جاري التصفية...';
+        }
+
+        try {
+          const allItems = await fetchNewsDataset(jsonUrl);
+          if (reqId !== requestId) return;
+
+          const matching = filterItems(allItems, requestedCategory);
+          const firstBatch = matching.slice(0, step);
+          const nowMs = Date.now();
+          const fragment = document.createDocumentFragment();
+
+          firstBatch.forEach((item, i) => {
+            const isFeatured = requestedCategory === 'الكل' && i === 0;
+            const card = createNewsCardElement(item, isFeatured, nowMs);
+            animateCardIn(card, i * 25);
+            fragment.appendChild(card);
+          });
+
+          activeCategory = requestedCategory;
+          detail?.commitUI?.();
+          feed.replaceChildren(fragment);
+          renderedSlugs.clear();
+          firstBatch.forEach((item) => renderedSlugs.add(item.slug));
+          displayedCount = firstBatch.length;
+          renderEmptyState(matching.length === 0);
+          updateButtonState(matching.length, Math.max(0, matching.length - firstBatch.length));
+        } catch {
+          if (reqId !== requestId) return;
+          if (loadMoreBtn) {
+            loadMoreBtn.disabled = false;
+            loadMoreBtn.style.display = lastRemaining > 0 ? '' : 'none';
+            if (labelEl) labelEl.textContent = defaultLabel;
+          }
+          showErrorBanner('تعذر تحميل بيانات التصنيف. يرجى المحاولة مرة أخرى.');
+        }
+      });
+    });
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    refreshNewsCardTimings(document);
+    initNewsFeeds();
+  });
+</script>

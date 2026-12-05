@@ -12,6 +12,7 @@ import {
   extractCanonicalToolUrl,
   isOfficialToolUrl,
   getUrlTrustRank,
+  normalizeTags,
 } from '../src/shared/constants.mjs';
 
 const isDryRun = process.argv.includes('--dry-run');
@@ -74,16 +75,16 @@ async function parseToolFile(file) {
 }
 
 function mergeToolGroup(best, group) {
-  // Aggregate tags from all members of the group
-  const tagSet = new Set(best.tags || []);
+  // Aggregate and normalize tags from all members of the group
+  const rawTags = [...(best.tags || [])];
   for (const item of group) {
     for (const tag of item.tags || []) {
       if (tag && typeof tag === 'string' && tag.trim()) {
-        tagSet.add(tag.trim());
+        rawTags.push(tag.trim());
       }
     }
   }
-  const mergedTags = Array.from(tagSet);
+  const mergedTags = normalizeTags(rawTags);
 
   // Select richest description
   let richestDesc = best.description;
