@@ -17,6 +17,9 @@ const allNews = await getCollection('news');
 const filteredNews = allNews
   .filter((item) => item.data.category === category)
   .sort((a, b) => b.data.publishedAt.getTime() - a.data.publishedAt.getTime());
+
+const INITIAL_COUNT = 24;
+const initialNews = filteredNews.slice(0, INITIAL_COUNT);
 ---
 
 <BaseLayout title={`تصنيف: ${category} - نبض الذكاء AI`} description={`أحدث أخبار ومستجدات ${category} ملخصة باللغة العربية`}>
@@ -28,18 +31,54 @@ const filteredNews = allNews
       <h1 class="text-3xl sm:text-4xl font-extrabold font-heading text-white">
         {category}
       </h1>
+      <p class="text-gray-400 text-sm">
+        <span class="text-neon-cyan font-semibold">{filteredNews.length} خبر</span>
+        في هذا التصنيف
+      </p>
     </div>
 
-    <!-- Category Filter Bar -->
-    <CategoryFilter activeCategory={category} />
+    <!-- Category Filter Bar (Links to category archive pages) -->
+    <CategoryFilter activeCategory={category} mode="links" />
 
     <!-- Grid -->
-    {filteredNews.length > 0 ? (
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2">
-        {filteredNews.map((newsItem) => (
-          <NewsCard news={newsItem} />
-        ))}
-      </div>
+    {initialNews.length > 0 ? (
+      <>
+        <div
+          class="news-grid grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pt-2"
+          data-news-feed
+          data-json-url="/data/news.json"
+          data-category={category}
+          data-initial-count={initialNews.length}
+          data-step={INITIAL_COUNT}
+          data-load-more="#load-more-category-news"
+          data-count-el="#load-more-category-count"
+        >
+          {initialNews.map((newsItem) => (
+            <NewsCard news={newsItem} />
+          ))}
+        </div>
+
+        {filteredNews.length > initialNews.length && (
+          <div class="text-center pt-6">
+            <button
+              id="load-more-category-news"
+              type="button"
+              class="px-8 py-3.5 rounded-xl bg-dark-card/90 text-white font-semibold text-sm border border-dark-border hover:border-neon-cyan/40 hover:bg-dark-hover transition-all duration-300 hover:-translate-y-0.5 inline-flex items-center gap-2 disabled:opacity-60 disabled:cursor-wait"
+              data-total={filteredNews.length}
+              data-loaded={initialNews.length}
+              data-step={INITIAL_COUNT}
+            >
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+              </svg>
+              <span data-load-more-label>تحميل المزيد</span>
+              <span class="text-xs text-gray-400" id="load-more-category-count">
+                ({filteredNews.length - initialNews.length} متبقي)
+              </span>
+            </button>
+          </div>
+        )}
+      </>
     ) : (
       <div class="glass-card p-12 text-center text-gray-400">
         لا توجد أخبار حالياً تحت تصنيف "{category}".

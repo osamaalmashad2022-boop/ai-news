@@ -11,14 +11,18 @@ function escapeXml(str: string): string {
     .replace(/'/g, '&apos;');
 }
 
+const RSS_MAX_ITEMS = 100;
+
 export async function GET(context: APIContext) {
   const news = await getCollection('news');
-  const sortedNews = news.sort((a, b) => b.data.publishedAt.getTime() - a.data.publishedAt.getTime());
+  const sortedNews = [...news]
+    .sort((a, b) => b.data.publishedAt.getTime() - a.data.publishedAt.getTime())
+    .slice(0, RSS_MAX_ITEMS);
 
   return rss({
     title: 'نبض الذكاء - أخبار الذكاء الاصطناعي اليومية',
     description: 'أهم أخبار وابتكارات الذكاء الاصطناعي ملخصة باللغة العربية وموثقة يومياً من المصادر العالمية',
-    site: context.site || 'https://ai-news-arabic.vercel.app',
+    site: context.site || 'https://ai-news-osama.vercel.app',
     items: sortedNews.map((item) => ({
       title: item.data.title,
       pubDate: item.data.publishedAt,

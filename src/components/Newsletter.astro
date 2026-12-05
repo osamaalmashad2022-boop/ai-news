@@ -1,18 +1,18 @@
 ---
 ---
 
-<section id="newsletter" class="relative my-16 rounded-3xl overflow-hidden glass-card border border-neon-cyan/30 p-8 sm:p-12 text-center">
+<section id="newsletter" aria-labelledby="newsletter-heading" class="relative my-16 rounded-3xl overflow-hidden glass-card border border-neon-cyan/30 p-8 sm:p-12 text-center">
   <!-- Glowing accent background -->
   <div class="absolute inset-0 bg-gradient-to-r from-neon-blue/10 via-neon-cyan/5 to-neon-purple/10 pointer-events-none"></div>
 
   <div class="relative z-10 max-w-2xl mx-auto space-y-6">
     <div class="inline-flex p-3 rounded-2xl bg-neon-cyan/10 border border-neon-cyan/20 text-neon-cyan mb-2">
-      <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+      <svg class="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
       </svg>
     </div>
 
-    <h2 class="text-2xl sm:text-4xl font-bold font-heading text-white">
+    <h2 id="newsletter-heading" class="text-2xl sm:text-4xl font-bold font-heading text-white">
       اشترك في النشرة البريدية اليومية
     </h2>
 
@@ -28,12 +28,19 @@
       onsubmit="window.open('https://buttondown.com/ainews-arabic', 'popupwindow')"
       class="flex flex-col sm:flex-row gap-3 max-w-lg mx-auto pt-2"
     >
+      <label for="newsletter-email" class="sr-only">
+        البريد الإلكتروني للاشتراك في النشرة البريدية
+      </label>
       <input
+        id="newsletter-email"
         type="email"
         name="email"
+        dir="auto"
+        autocomplete="email"
+        inputmode="email"
         placeholder="أدخل بريدك الإلكتروني..."
         required
-        class="flex-grow px-5 py-3.5 rounded-xl bg-dark-surface/90 border border-dark-border text-white placeholder-gray-500 focus:outline-none focus:border-neon-cyan transition-colors text-sm"
+        class="flex-grow px-5 py-3.5 rounded-xl bg-dark-surface/90 border border-dark-border text-white text-right placeholder-gray-500 focus:outline-none focus:border-neon-cyan transition-colors text-sm"
       />
       <button
         type="submit"
@@ -43,16 +50,29 @@
       </button>
     </form>
 
-    <div class="flex items-center justify-center gap-4 text-xs text-gray-400 pt-2">
+    <p class="text-xs text-gray-400">
+      أو تابع التحديثات اليومية مباشرة عبر
+      <a
+        href="/rss.xml"
+        class="inline-flex items-center gap-1 text-neon-cyan hover:underline font-semibold mr-1"
+      >
+        <svg class="w-3.5 h-3.5 text-neon-amber" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6.18 15.64a2.18 2.18 0 0 1 2.18 2.18C8.36 19 7.38 20 6.18 20C5 20 4 19 4 17.82a2.18 2.18 0 0 1 2.18-2.18M4 4.44A15.56 15.56 0 0 1 19.56 20h-2.83A12.73 12.73 0 0 0 4 7.27V4.44m0 5.66a9.9 9.9 0 0 1 9.9 9.9h-2.83A7.07 7.07 0 0 0 4 12.93V10.1Z" />
+        </svg>
+        <span>خلاصة RSS الفورية</span>
+      </a>
+    </p>
+
+    <div class="flex flex-wrap items-center justify-center gap-4 text-xs text-gray-400 pt-2">
       <span class="flex items-center gap-1">
-        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
         </svg>
         إلغاء الاشتراك في أي وقت
       </span>
-      <span>•</span>
+      <span aria-hidden="true">•</span>
       <span class="flex items-center gap-1">
-        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
         </svg>
         خصوصيتك محمية 100%

@@ -3,36 +3,38 @@ import { getCollection } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import NewsCard from '../../components/NewsCard.astro';
 import ToolCard from '../../components/ToolCard.astro';
+import { getCanonicalTagMap, isValidTag, normalizeTagKey } from '../../shared/tags.mjs';
 
 export async function getStaticPaths() {
-  const allNews = await getCollection('news');
-  const allTools = await getCollection('tools');
+  const canonicalMap = await getCanonicalTagMap(getCollection);
+  const seenKeys = new Set<string>();
+  const paths: Array<{ params: { tag: string }; props: { tag: string; tagKey: string } }> = [];
 
-  const newsTags = allNews.flatMap((n) => n.data.tags || []);
-  const toolTags = allTools.flatMap((t) => t.data.tags || []);
-  const uniqueTags = Array.from(new Set([...newsTags, ...toolTags]));
+  for (const canonicalTag of canonicalMap.values()) {
+    if (!isValidTag(canonicalTag)) continue;
+    const tagKey = normalizeTagKey(canonicalTag);
+    if (!tagKey || seenKeys.has(tagKey)) continue;
+    seenKeys.add(tagKey);
 
-  // Filter out tags that contain "/" or illegal path/URL characters
-  const safeTags = uniqueTags.filter(
-    (tag) => typeof tag === 'string' && tag.trim().length > 0 && !/[/\\:?*"<>|]/.test(tag)
-  );
+    paths.push({
+      params: { tag: canonicalTag },
+      props: { tag: canonicalTag, tagKey },
+    });
+  }
 
-  return safeTags.map((tag) => ({
-    params: { tag },
-    props: { tag },
-  }));
+  return paths;
 }
 
-const { tag } = Astro.props;
+const { tag, tagKey } = Astro.props;
 
 const allNews = await getCollection('news');
 const filteredNews = allNews
-  .filter((item) => item.data.tags?.includes(tag))
+  .filter((item) => item.data.tags?.some((t) => normalizeTagKey(t) === tagKey))
   .sort((a, b) => b.data.publishedAt.getTime() - a.data.publishedAt.getTime());
 
 const allTools = await getCollection('tools');
 const filteredTools = allTools
-  .filter((tool) => tool.data.tags?.includes(tag))
+  .filter((tool) => tool.data.tags?.some((t) => normalizeTagKey(t) === tagKey))
   .sort((a, b) => b.data.addedAt.getTime() - a.data.addedAt.getTime());
 ---
 

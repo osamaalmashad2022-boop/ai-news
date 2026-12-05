@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="cyber-border" x1="0" y1="64" x2="64" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6" />
+      <stop offset="50%" stop-color="#06b6d4" />
+      <stop offset="100%" stop-color="#8b5cf6" />
+    </linearGradient>
+    <radialGradient id="cyber-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#0a0a0f" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="bolt-grad" x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer cyber gradient frame -->
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#cyber-border)" />
+
+  <!-- Dark cyber surface interior -->
+  <rect x="5" y="5" width="54" height="54" rx="13" fill="#12121a" />
+  <rect x="5" y="5" width="54" height="54" rx="13" fill="url(#cyber-glow)" />
+
+  <!-- Neon-cyan lightning bolt matching Header.astro -->
+  <g transform="translate(12.8 12.8) scale(1.6)">
+    <path
+      d="M13 10V3L4 14h7v7l9-11h-7z"
+      fill="#06b6d4"
+      fill-opacity="0.22"
+      stroke="url(#bolt-grad)"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>
