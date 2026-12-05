@@ -9,7 +9,7 @@ interface Props {
 const { tool } = Astro.props;
 const { name, description, category, url, pricing, tags = [], logo, addedAt } = tool.data;
 
-const canonicalTagMap = await getCanonicalTagMap(getCollection);
+const canonicalTagMap = await getCanonicalTagMap(getCollection, Astro.locals);
 const canonicalTags = canonicalizeTags(tags, canonicalTagMap, { onlyValid: false });
 
 // Initial check if recently added (within 48 hours; refreshed dynamically on astro:page-load)
@@ -40,6 +40,7 @@ try {
 
 <div
   class="glass-card p-6 flex flex-col justify-between space-y-4 group"
+  data-slug={tool.slug}
   data-category={category}
   data-pricing={pricing}
   data-added-at={addedIso}

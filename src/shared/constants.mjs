@@ -379,7 +379,7 @@ function normalizeSingleTagToken(token, isFirstToken) {
   if (!token) return '';
   const lower = token.toLowerCase();
 
-  if (CANONICAL_TAG_WORDS[lower]) {
+  if (Object.hasOwn(CANONICAL_TAG_WORDS, lower)) {
     return CANONICAL_TAG_WORDS[lower];
   }
 
@@ -423,7 +423,7 @@ export function normalizeTag(tag) {
   if (!cleaned) return '';
 
   const lower = cleaned.toLowerCase();
-  if (CANONICAL_TAG_PHRASES[lower]) {
+  if (Object.hasOwn(CANONICAL_TAG_PHRASES, lower)) {
     return CANONICAL_TAG_PHRASES[lower];
   }
 

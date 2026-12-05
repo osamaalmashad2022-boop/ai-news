@@ -148,13 +148,17 @@ export function canonicalizeTags(tags, canonicalMap, options = {}) {
 /** @type {Promise<Map<string, string>> | null} */
 let cachedCanonicalMapPromise = null;
 
+/** @type {WeakMap<object, Promise<Map<string, string>>>} */
+const requestCanonicalMapPromises = new WeakMap();
+
 /**
- * Compute (and memoize during static SSG builds) the canonical tag map across
- * both `news` and `tools` content collections.
+ * Compute (and memoize during static SSG builds, or per request scope in dev)
+ * the canonical tag map across both `news` and `tools` content collections.
  * @param {(collection: any) => Promise<any[]>} getCollectionFn
+ * @param {object} [requestScope]
  * @returns {Promise<Map<string, string>>}
  */
-export async function getCanonicalTagMap(getCollectionFn) {
+export async function getCanonicalTagMap(getCollectionFn, requestScope) {
   const isDev = typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV);
 
   const loadMap = async () => {
@@ -175,6 +179,17 @@ export async function getCanonicalTagMap(getCollectionFn) {
   };
 
   if (isDev) {
+    if (requestScope && typeof requestScope === 'object') {
+      const existingPromise = requestCanonicalMapPromises.get(requestScope);
+      if (existingPromise) return existingPromise;
+
+      const scopedPromise = loadMap().catch((err) => {
+        requestCanonicalMapPromises.delete(requestScope);
+        throw err;
+      });
+      requestCanonicalMapPromises.set(requestScope, scopedPromise);
+      return scopedPromise;
+    }
     return loadMap();
   }
 

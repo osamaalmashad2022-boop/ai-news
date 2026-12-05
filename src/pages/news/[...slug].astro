@@ -19,7 +19,7 @@ const { entry } = Astro.props;
 const { Content } = await entry.render();
 const { title, summary, category, tags = [], sourceName, sourceUrl, publishedAt, toolsMentioned, image } = entry.data;
 
-const canonicalTagMap = await getCanonicalTagMap(getCollection);
+const canonicalTagMap = await getCanonicalTagMap(getCollection, Astro.locals);
 const canonicalTags = canonicalizeTags(tags, canonicalTagMap, { onlyValid: false });
 
 const pubDate = new Date(publishedAt);

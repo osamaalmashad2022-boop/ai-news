@@ -58,6 +58,17 @@ const inactiveBtnClass = 'bg-dark-card/60 text-gray-400 hover:text-white border 
   ];
   const INACTIVE_CLASSES = ['bg-dark-card/60', 'text-gray-400', 'border-dark-border/60'];
 
+  function setActiveCategoryButton(buttons: NodeListOf<HTMLButtonElement>, activeBtn: HTMLButtonElement) {
+    buttons.forEach((b) => {
+      b.classList.remove(...ACTIVE_CLASSES);
+      b.classList.add(...INACTIVE_CLASSES);
+      b.setAttribute('aria-pressed', 'false');
+    });
+    activeBtn.classList.remove(...INACTIVE_CLASSES);
+    activeBtn.classList.add(...ACTIVE_CLASSES);
+    activeBtn.setAttribute('aria-pressed', 'true');
+  }
+
   document.addEventListener('astro:page-load', () => {
     document.querySelectorAll<HTMLElement>('.category-filter').forEach((filterBar) => {
       if (filterBar.getAttribute('data-mode') === 'links') return;
@@ -73,21 +84,21 @@ const inactiveBtnClass = 'bg-dark-card/60 text-gray-400 hover:text-white border 
           const grid = document.querySelector<HTMLElement>(targetSelector);
           if (!grid) return;
 
-          // Update active states
-          buttons.forEach((b) => {
-            b.classList.remove(...ACTIVE_CLASSES);
-            b.classList.add(...INACTIVE_CLASSES);
-            b.setAttribute('aria-pressed', 'false');
-          });
-          btn.classList.remove(...INACTIVE_CLASSES);
-          btn.classList.add(...ACTIVE_CLASSES);
-          btn.setAttribute('aria-pressed', 'true');
-
-          // Delegate full-dataset filtering when grid is backed by a JSON feed (/news)
+          // Delegate full-dataset filtering when grid is backed by a JSON feed (/news);
+          // active pill UI is committed only when the replacement grid renders.
           if (grid.hasAttribute('data-news-feed')) {
-            grid.dispatchEvent(new CustomEvent('category-filter:change', { detail: { category } }));
+            grid.dispatchEvent(
+              new CustomEvent('category-filter:change', {
+                detail: {
+                  category,
+                  commitUI: () => setActiveCategoryButton(buttons, btn),
+                },
+              })
+            );
             return;
           }
+
+          setActiveCategoryButton(buttons, btn);
 
           // Static DOM filtering (e.g. homepage /)
           const cards = grid.querySelectorAll<HTMLElement>('[data-category]');

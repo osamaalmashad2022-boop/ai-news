@@ -92,6 +92,22 @@ async function loadHistory() {
   }
 }
 
+async function writeFileAtomic(filePath, content) {
+  const dir = path.dirname(filePath);
+  await fs.mkdir(dir, { recursive: true });
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  );
+  try {
+    await fs.writeFile(tmpPath, content, 'utf-8');
+    await fs.rename(tmpPath, filePath);
+  } catch (err) {
+    await fs.unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+}
+
 async function saveHistory(history) {
   // Keep unique entries (most recent 2000) to avoid unbounded growth
   const uniqueUrls = Array.from(new Set(history.processedUrls || []));
@@ -99,7 +115,7 @@ async function saveHistory(history) {
   history.processedUrls = uniqueUrls.slice(-2000);
   history.processedTitles = uniqueTitles.slice(-2000);
   history.lastRunAt = new Date().toISOString();
-  await fs.writeFile(HISTORY_PATH, JSON.stringify(history, null, 2), 'utf-8');
+  await writeFileAtomic(HISTORY_PATH, JSON.stringify(history, null, 2));
 }
 
 function normalizeTitle(title) {
@@ -118,17 +134,51 @@ function normalizeToolName(name) {
     .trim();
 }
 
+const ALWAYS_TRACKING_PARAMS = new Set([
+  'fbclid',
+  'gclid',
+  'mc_cid',
+  'mc_eid',
+  'igshid',
+  'yclid',
+]);
+
+// Ambiguous query parameters like `source` or `ref` can identify real content on some sites
+// (e.g. GitHub refs or CMS feeds), so strip them only on publishers known to use them for tracking.
+const HOST_TRACKING_PARAMS = {
+  'medium.com': new Set(['source']),
+  'towardsdatascience.com': new Set(['source']),
+  'substack.com': new Set(['source']),
+  'producthunt.com': new Set(['ref']),
+  'bensbites.com': new Set(['ref']),
+};
+
+function getHostTrackingParams(host) {
+  for (const [domain, params] of Object.entries(HOST_TRACKING_PARAMS)) {
+    if (host === domain || host.endsWith(`.${domain}`)) {
+      return params;
+    }
+  }
+  return null;
+}
+
 export function normalizeNewsUrl(url) {
   if (!url || typeof url !== 'string') return '';
   try {
     const u = new URL(url);
-    const trackingParams = ['ref', 'source', 'fbclid', 'gclid', 'mc_cid', 'mc_eid'];
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    const hostParams = getHostTrackingParams(host);
     for (const key of [...u.searchParams.keys()]) {
-      if (key.startsWith('utm_') || trackingParams.includes(key)) {
+      const lowerKey = key.toLowerCase();
+      if (
+        lowerKey.startsWith('utm_') ||
+        ALWAYS_TRACKING_PARAMS.has(lowerKey) ||
+        hostParams?.has(lowerKey)
+      ) {
         u.searchParams.delete(key);
       }
     }
-    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    u.searchParams.sort();
     const pathname = u.pathname.replace(/\/+$/, '');
     const search = u.searchParams.toString();
     return `${host}${pathname}${search ? `?${search}` : ''}`;
@@ -172,13 +222,52 @@ function normalizeTextTokens(text) {
     .replace(/پ/g, 'ب')
     .replace(/ڤ/g, 'ف')
     .replace(/گ/g, 'ك')
-    .replace(/[^\w\s\u0600-\u06FF]/g, ' ');
+    // Preserve decimal dots inside version numbers (e.g. "3.5", "3.6") while treating other punctuation as spaces
+    .replace(/(?<!\d)\.(?!\d)|[^\w\s.\u0600-\u06FF]/g, ' ');
 
   return normalized
     .split(/\s+/)
     .filter(Boolean)
     .map((t) => (/^[\u0600-\u06FF]{4,}$/.test(t) && t.startsWith('ال') ? t.slice(2) : t))
     .filter((t) => t.length >= 2 && !NEWS_STOPWORDS.has(t));
+}
+
+function extractVersionTokens(text) {
+  if (!text) return new Set();
+  // Exclude currency/scale figures (e.g. "$3.5B", "2.74 ترليون") so release versions remain distinct
+  const scrubbed = String(text)
+    .toLowerCase()
+    .replace(/[$€£¥]\s*\d+(?:\.\d+)*/g, ' ')
+    .replace(
+      /\b\d+(?:\.\d+)?\s*(?:%|percent|million|billion|trillion|m|b|k|مليون|مليار|ترليون|تريليون|بليون|ألف)\b/gi,
+      ' '
+    );
+
+  const versions = new Set();
+  const matches = scrubbed.match(/\b(?:v?\d+(?:\.\d+)+|v\d+)\b/g) || [];
+  for (const match of matches) {
+    const canonical = match.includes('.') ? match.replace(/^v/, '') : match;
+    versions.add(canonical);
+  }
+  return versions;
+}
+
+function hasConflictingVersions(versionsA, versionsB) {
+  if (!versionsA?.size || !versionsB?.size) return false;
+  let hasExclusiveA = false;
+  for (const v of versionsA) {
+    if (!versionsB.has(v)) {
+      hasExclusiveA = true;
+      break;
+    }
+  }
+  if (!hasExclusiveA) return false;
+  for (const v of versionsB) {
+    if (!versionsA.has(v)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getSlugTokens(url) {
@@ -200,9 +289,10 @@ function buildNewsFingerprint(item) {
   const specificEntityTokens = new Set();
   const tagText = Array.isArray(item.tags) ? item.tags.join(' ') : '';
   const slugTokens = getSlugTokens(item.sourceUrl);
+  const versionTokens = extractVersionTokens(`${item.title || ''} ${item.originalTitle || ''} ${tagText}`);
 
   for (const t of [...normalizeTextTokens(`${item.title} ${item.originalTitle || ''} ${tagText}`), ...slugTokens]) {
-    if (/^[a-z0-9]{2,}$/.test(t)) {
+    if (/^[a-z0-9]+(?:\.[a-z0-9]+)*$/.test(t) && t.length >= 2) {
       entityTokens.add(t);
       if (!GENERIC_COMPANY_TOKENS.has(t) && !/^\d+$/.test(t)) {
         specificEntityTokens.add(t);
@@ -217,6 +307,7 @@ function buildNewsFingerprint(item) {
     origTitleTokens,
     entityTokens,
     specificEntityTokens,
+    versionTokens,
     allTokens,
   };
 }
@@ -235,6 +326,10 @@ export function isSimilarNewsItem(candidate, existing) {
 
   if (fc.normalizedUrl && fe.normalizedUrl && fc.normalizedUrl === fe.normalizedUrl) {
     return true;
+  }
+
+  if (hasConflictingVersions(fc.versionTokens, fe.versionTokens)) {
+    return false;
   }
 
   if (fc.origTitleTokens.size >= 3 && fe.origTitleTokens.size >= 3) {
@@ -264,63 +359,94 @@ export function isSimilarNewsItem(candidate, existing) {
   );
 }
 
-export function dedupeBatchNews(newsItems, acceptedNews) {
+export function dedupeBatchNews(newsItems, acceptedNews = []) {
   const uniqueNews = [];
   const duplicateNews = [];
+  const confirmedSet = new Set(acceptedNews);
+  const provisionalAccepted = [...acceptedNews];
 
   for (const item of newsItems) {
     const fp = buildNewsFingerprint(item);
     const enriched = { ...item, _fp: fp };
-    const matchedPrior = acceptedNews.find((existing) => isSimilarNewsItem(enriched, existing));
+    const matchedPrior = provisionalAccepted.find((existing) => isSimilarNewsItem(enriched, existing));
 
     if (matchedPrior) {
-      duplicateNews.push({ item, matchedTitle: matchedPrior.title });
+      duplicateNews.push({
+        item,
+        matchedTitle: matchedPrior.title,
+        matchedItem: matchedPrior,
+        matchedIsConfirmed: confirmedSet.has(matchedPrior),
+      });
       continue;
     }
 
-    acceptedNews.push(enriched);
-    uniqueNews.push(item);
+    provisionalAccepted.push(enriched);
+    uniqueNews.push(enriched);
   }
 
   return { uniqueNews, duplicateNews };
 }
 
-export function dedupeBatchTools(tools, seenBatchTools) {
+function getToolIdentityKeys(tool) {
+  const keys = [];
+  const norm = normalizeToolName(tool.name);
+  const canonicalKey = getCanonicalToolKey(tool.name);
+  const phSlug = extractProductHuntSlug(tool.url);
+  const canonicalUrl = extractCanonicalToolUrl(tool.url);
+
+  if (norm) keys.push(norm);
+  if (canonicalKey) keys.push('key:' + canonicalKey);
+  if (phSlug) keys.push('ph:' + phSlug);
+  if (canonicalUrl) keys.push('url:' + canonicalUrl);
+  return { keys, norm, canonicalKey };
+}
+
+function addToolToSeenSet(seenSet, tool) {
+  const { keys } = getToolIdentityKeys(tool);
+  for (const key of keys) {
+    seenSet.add(key);
+  }
+}
+
+export function dedupeBatchTools(tools, seenBatchTools = new Set()) {
   const uniqueTools = [];
   const skippedTools = [];
+  const provisionalTools = new Set(seenBatchTools);
 
   for (const tool of tools) {
-    const norm = normalizeToolName(tool.name);
-    const canonicalKey = getCanonicalToolKey(tool.name);
-    const phSlug = extractProductHuntSlug(tool.url);
-    const canonicalUrl = extractCanonicalToolUrl(tool.url);
+    const { keys, norm, canonicalKey } = getToolIdentityKeys(tool);
 
-    if (
-      seenBatchTools.has(norm) ||
-      (canonicalKey && seenBatchTools.has('key:' + canonicalKey)) ||
-      (phSlug && seenBatchTools.has('ph:' + phSlug)) ||
-      (canonicalUrl && seenBatchTools.has('url:' + canonicalUrl))
-    ) {
+    if (keys.some((key) => provisionalTools.has(key))) {
       skippedTools.push({ tool, reason: canonicalKey || norm });
       continue;
     }
 
-    seenBatchTools.add(norm);
-    if (canonicalKey) seenBatchTools.add('key:' + canonicalKey);
-    if (phSlug) seenBatchTools.add('ph:' + phSlug);
-    if (canonicalUrl) seenBatchTools.add('url:' + canonicalUrl);
+    for (const key of keys) {
+      provisionalTools.add(key);
+    }
     uniqueTools.push(tool);
   }
 
   return { uniqueTools, skippedTools };
 }
 
-async function loadRecentNews(daysBack = 2) {
+async function loadRecentNews(daysBack = 2, nowMs = Date.now()) {
   const recent = [];
-  const now = Date.now();
+  const cutoffMs = nowMs - daysBack * 24 * 60 * 60 * 1000;
+  const cutoffDateStr = new Date(cutoffMs).toISOString().split('T')[0];
+  const todayDateStr = new Date(nowMs).toISOString().split('T')[0];
 
-  for (let d = 0; d < daysBack; d++) {
-    const dateStr = new Date(now - d * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+  const dateFolders = [];
+  for (
+    let cursorMs = Date.parse(`${cutoffDateStr}T00:00:00.000Z`);
+    cursorMs <= Date.parse(`${todayDateStr}T00:00:00.000Z`);
+    cursorMs += 24 * 60 * 60 * 1000
+  ) {
+    dateFolders.push(new Date(cursorMs).toISOString().split('T')[0]);
+  }
+
+  for (const dateStr of dateFolders) {
+    const isBoundaryFolder = dateStr === cutoffDateStr;
     const dirPath = path.join(NEWS_DIR, dateStr);
     try {
       const files = await fs.readdir(dirPath);
@@ -336,6 +462,13 @@ async function loadRecentNews(daysBack = 2) {
             return m[1].trim();
           }
         };
+        const publishedAt = parseField('publishedAt');
+        if (isBoundaryFolder && publishedAt) {
+          const pubMs = Date.parse(publishedAt);
+          if (!Number.isNaN(pubMs) && pubMs < cutoffMs) {
+            continue;
+          }
+        }
         const title = parseField('title') || '';
         const summary = parseField('summary') || '';
         const sourceName = parseField('sourceName') || '';
@@ -601,9 +734,8 @@ export function isDailyOrZeroQuotaError(status, errMsg = '') {
   return (
     status === 429 &&
     (errMsg.includes('PerDay') ||
-      errMsg.includes('limit: 0') ||
-      errMsg.includes('per day') ||
-      errMsg.includes('free_tier') ||
+      /\bper\s+day\b/i.test(errMsg) ||
+      /\blimit["']?\s*:\s*0\b/i.test(errMsg) ||
       /\bretry in\s+\d+h/i.test(errMsg))
   );
 }
@@ -740,22 +872,66 @@ async function callGeminiBatchWithFallback({
   existingToolNames = [],
   coveredNewsTopics = [],
   modelTracker,
+  deadlineMs = startTime + SOFT_DEADLINE_MS,
 }) {
   const contents = buildBatchPrompt(articlesBatch, existingToolNames, coveredNewsTopics);
-  const candidateModels = modelTracker.getCandidateModels();
-
-  if (candidateModels.length === 0) {
+  if (modelTracker.getCandidateModels().length === 0) {
     throw new Error('تم استبعاد جميع نماذج Gemini المتاحة في هذه الجلسة');
   }
 
-  for (const model of candidateModels) {
+  const triedModels = new Set();
+
+  while (true) {
+    const candidates = modelTracker.getCandidateModels().filter((m) => !triedModels.has(m));
+    if (candidates.length === 0) {
+      break;
+    }
+
+    const now = Date.now();
+    let model = candidates.find((m) => {
+      const s = modelTracker.getState(m);
+      return s && !s.disabled && s.cooldownUntil <= now;
+    });
+
+    if (!model) {
+      let earliestState = null;
+      for (const m of candidates) {
+        const s = modelTracker.getState(m);
+        if (!s || s.disabled) continue;
+        if (!earliestState || s.cooldownUntil < earliestState.cooldownUntil) {
+          earliestState = s;
+        }
+      }
+
+      if (!earliestState) {
+        break;
+      }
+
+      const remainingCooldownMs = earliestState.cooldownUntil - Date.now();
+      if (remainingCooldownMs > 0) {
+        const waitMs = remainingCooldownMs + 25;
+        if (Date.now() + waitMs >= deadlineMs) {
+          throw new Error('تم الوصول للحد الزمني أثناء انتظار انتهاء تبريد النماذج؛ تبقى الدفعة قابلة لإعادة المحاولة');
+        }
+        log('info', `  ⏳ كافة النماذج المتبقية في فترة تبريد؛ انتظار ${Math.ceil(waitMs / 1000)}s للنموذج ${earliestState.name}...`);
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+      model = earliestState.name;
+    }
+
     const state = modelTracker.getState(model);
-    if (!state || state.disabled) continue;
+    if (!state || state.disabled || state.cooldownUntil > Date.now()) {
+      continue;
+    }
+    triedModels.add(model);
 
     let attempt = 0;
     let thinkingRetryUsed = false;
 
     while (attempt < MAX_RETRIES_PER_MODEL) {
+      if (state.disabled || state.cooldownUntil > Date.now()) {
+        break;
+      }
       attempt += 1;
       const controller = new AbortController();
       const requestTimeout = setTimeout(() => controller.abort(), GEMINI_REQUEST_TIMEOUT_MS);
@@ -970,6 +1146,7 @@ async function summarizeAndPersistBatches({ articles, history, existingTools, re
         toolsSaved: 0,
         toolsSkipped: 0,
         succeededBatches: 1,
+        failedBatches: 0,
         totalBatches: 1,
         stoppedEarly: false,
       };
@@ -985,6 +1162,7 @@ async function summarizeAndPersistBatches({ articles, history, existingTools, re
       toolsSaved: 0,
       toolsSkipped: 0,
       succeededBatches: 1,
+      failedBatches: 0,
       totalBatches: 1,
       stoppedEarly: false,
     };
@@ -1039,9 +1217,8 @@ async function summarizeAndPersistBatches({ articles, history, existingTools, re
         existingToolNames: existingTools.rawNames || [],
         coveredNewsTopics,
         modelTracker,
+        deadlineMs: startTime + SOFT_DEADLINE_MS,
       });
-
-      succeededBatches++;
 
       // Normalize tags and enrich news items with source metadata for cross-batch deduplication
       const normalizedNews = (result.news || []).map((item) => {
@@ -1069,36 +1246,90 @@ async function summarizeAndPersistBatches({ articles, history, existingTools, re
         log('info', `  ⏭️ تم استبعاد أداة مكررة داخل نفس الجلسة: "${skipped.tool.name}" (${skipped.reason})`);
       }
 
-      for (const newsItem of uniqueNews) {
-        const topicLabel = newsItem.originalTitle
+      const formatTopicLabel = (newsItem) =>
+        newsItem.originalTitle
           ? `${newsItem.title} (${newsItem.originalTitle})`
           : `${newsItem.title} [${newsItem.sourceName}]`;
-        coveredNewsTopics.push(topicLabel);
-      }
 
       if (isDryRun) {
-        dryRunNews.push(...uniqueNews.map(({ originalTitle, defaultCategory, ...rest }) => rest));
-        dryRunTools.push(...uniqueTools);
-      } else {
-        const nr = await saveNewsFiles(uniqueNews, history);
-        const tr = await saveToolFiles(uniqueTools, history, existingTools);
-        newsSaved += nr.saved;
-        newsSkipped += nr.skipped + duplicateNews.length;
-        toolsSaved += tr.saved;
-        toolsSkipped += tr.skipped + skippedTools.length;
-
-        // Track duplicate-suppressed URLs in history so next run won't re-fetch them
-        for (const dup of duplicateNews) {
-          if (dup.item.sourceUrl) history.processedUrls.push(dup.item.sourceUrl);
+        for (const newsItem of uniqueNews) {
+          acceptedNews.push(newsItem);
+          coveredNewsTopics.push(formatTopicLabel(newsItem));
         }
-        // Keep prompt aware of newly saved tools in subsequent batches
         for (const tool of uniqueTools) {
-          if (tool.name) existingTools.rawNames.push(tool.name);
+          addToolToSeenSet(seenBatchTools, tool);
         }
+        dryRunNews.push(...uniqueNews.map(({ _fp, originalTitle, defaultCategory, ...rest }) => rest));
+        dryRunTools.push(...uniqueTools);
+        succeededBatches++;
+      } else {
+        const confirmedNewsInBatch = new Set();
+        let batchNewsSaved = 0;
+        let batchNewsSkipped = 0;
+        let batchToolsSaved = 0;
+        let batchToolsSkipped = 0;
+        let batchWroteAny = false;
 
-        // Persist incrementally after every completed batch
-        await saveHistory(history);
-        hasSavedAnyBatch = true;
+        try {
+          await saveNewsFiles(uniqueNews, history, (item, info) => {
+            confirmedNewsInBatch.add(item);
+            acceptedNews.push(item);
+            coveredNewsTopics.push(formatTopicLabel(item));
+            if (info.written) {
+              batchNewsSaved++;
+              batchWroteAny = true;
+              hasSavedAnyBatch = true;
+            } else {
+              batchNewsSkipped++;
+            }
+          });
+
+          await saveToolFiles(uniqueTools, history, existingTools, (tool, info) => {
+            addToolToSeenSet(seenBatchTools, tool);
+            if (info.written) {
+              batchToolsSaved++;
+              batchWroteAny = true;
+              hasSavedAnyBatch = true;
+              if (tool.name) existingTools.rawNames.push(tool.name);
+            } else {
+              batchToolsSkipped++;
+            }
+          });
+
+          // Track duplicate-suppressed URLs in history ONLY when matched against confirmed items
+          for (const dup of duplicateNews) {
+            if (dup.item.sourceUrl && (dup.matchedIsConfirmed || confirmedNewsInBatch.has(dup.matchedItem))) {
+              history.processedUrls.push(dup.item.sourceUrl);
+            }
+          }
+
+          // Persist incrementally after every completed batch
+          await saveHistory(history);
+          hasSavedAnyBatch = true;
+          newsSaved += batchNewsSaved;
+          newsSkipped += batchNewsSkipped + duplicateNews.length;
+          toolsSaved += batchToolsSaved;
+          toolsSkipped += batchToolsSkipped + skippedTools.length;
+          succeededBatches++;
+        } catch (persistErr) {
+          newsSaved += batchNewsSaved;
+          newsSkipped += batchNewsSkipped;
+          toolsSaved += batchToolsSaved;
+          toolsSkipped += batchToolsSkipped;
+          if (batchWroteAny) {
+            for (const dup of duplicateNews) {
+              if (dup.item.sourceUrl && (dup.matchedIsConfirmed || confirmedNewsInBatch.has(dup.matchedItem))) {
+                history.processedUrls.push(dup.item.sourceUrl);
+              }
+            }
+            try {
+              await saveHistory(history);
+            } catch {
+              // Preserve the primary persistence failure
+            }
+          }
+          throw persistErr;
+        }
       }
 
       log('success', `  ✓ اكتملت الدفعة ${bIndex + 1}: ${uniqueNews.length} خبر فريد (${duplicateNews.length} مكرر مستبعد)، ${uniqueTools.length} أداة.`);
@@ -1134,7 +1365,7 @@ async function summarizeAndPersistBatches({ articles, history, existingTools, re
 }
 
 // ─── Save Content Files ──────────────────────────────────────────
-async function saveNewsFiles(newsList, history) {
+async function saveNewsFiles(newsList, history, onConfirm) {
   const todayStr = new Date().toISOString().split('T')[0];
   const newsDir = path.join(NEWS_DIR, todayStr);
   await fs.mkdir(newsDir, { recursive: true });
@@ -1154,6 +1385,7 @@ async function saveNewsFiles(newsList, history) {
     try {
       await fs.access(filePath);
       log('info', `  ⏭️ ملف موجود، تخطي: ${slug}`);
+      onConfirm?.(item, { written: false, existing: true });
       skipped++;
       continue;
     } catch {
@@ -1188,13 +1420,14 @@ toolsMentioned: ${JSON.stringify(item.toolsMentioned || [])}
 ${item.bodyMarkdown}
 `;
 
-    await fs.writeFile(filePath, frontmatter, 'utf-8');
+    await writeFileAtomic(filePath, frontmatter);
     log('info', `  📰 تم حفظ الخبر: ${slug}`);
     saved++;
 
-    // Track in history
+    // Track in history only after atomic write completes
     if (item.sourceUrl) history.processedUrls.push(item.sourceUrl);
     history.processedTitles.push(item.title);
+    onConfirm?.(item, { written: true, existing: false });
   }
 
   return { saved, skipped };
@@ -1206,7 +1439,7 @@ async function saveToolFiles(toolsList, history, existingTools = {
   existingCanonicalKeys: new Set(),
   existingPhSlugs: new Set(),
   existingToolUrls: new Set(),
-}) {
+}, onConfirm) {
   const toolsDir = TOOLS_DIR;
   await fs.mkdir(toolsDir, { recursive: true });
 
@@ -1231,6 +1464,7 @@ async function saveToolFiles(toolsList, history, existingTools = {
 
     if (isDup) {
       log('info', `  ⏭️ الأداة موجودة مسبقاً في الدليل، تم تخطي: "${tool.name}" (${canonicalKey || slug})`);
+      onConfirm?.(tool, { written: false, existing: true });
       skipped++;
       continue;
     }
@@ -1242,6 +1476,7 @@ async function saveToolFiles(toolsList, history, existingTools = {
       existingTools.existingNames?.add(norm);
       if (canonicalKey) existingTools.existingCanonicalKeys?.add(canonicalKey);
       existingTools.existingSlugs?.add(slug);
+      onConfirm?.(tool, { written: false, existing: true });
       skipped++;
       continue;
     } catch {
@@ -1280,7 +1515,7 @@ addedAt: ${JSON.stringify(new Date().toISOString())}
 ${tool.description}
 `;
 
-    await fs.writeFile(filePath, toolFrontmatter, 'utf-8');
+    await writeFileAtomic(filePath, toolFrontmatter);
     log('info', `  🛠️ تم حفظ أداة جديدة: ${slug}`);
     existingTools.existingNames?.add(norm);
     if (canonicalKey) existingTools.existingCanonicalKeys?.add(canonicalKey);
@@ -1289,9 +1524,10 @@ ${tool.description}
     if (canonicalUrl) existingTools.existingToolUrls?.add(canonicalUrl);
     saved++;
 
-    // Track in history
+    // Track in history only after atomic write completes
     if (tool.url) history.processedUrls.push(tool.url);
     history.processedTitles.push(tool.name);
+    onConfirm?.(tool, { written: true, existing: false });
   }
 
   return { saved, skipped };
@@ -1354,8 +1590,8 @@ async function main() {
       return;
     }
 
-    // Mark scheduled run completed when all batches processed cleanly (or partial save finished without error)
-    if (isScheduledRun && !summary.stoppedEarly) {
+    // Mark scheduled run completed ONLY when all batches succeeded with zero failures
+    if (isScheduledRun && !summary.stoppedEarly && (summary.failedBatches ?? 0) === 0) {
       history.lastScheduledCairoDate = todayCairo;
       await saveHistory(history);
     }

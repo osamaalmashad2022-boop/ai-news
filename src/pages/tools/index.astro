@@ -176,6 +176,7 @@ const initialTools = sortedTools.slice(0, INITIAL_COUNT);
   function createToolCardElement(tool: ToolFeedItem, nowMs = Date.now()): HTMLElement {
     const card = document.createElement('div');
     card.className = 'glass-card p-6 flex flex-col justify-between space-y-4 group';
+    card.setAttribute('data-slug', tool.slug);
     card.setAttribute('data-category', tool.category);
     card.setAttribute('data-pricing', tool.pricing);
     card.setAttribute('data-added-at', tool.addedAt);
@@ -345,18 +346,41 @@ const initialTools = sortedTools.slice(0, INITIAL_COUNT);
     const labelEl = loadMoreBtn?.querySelector<HTMLElement>('[data-load-more-label]') || null;
     const defaultLabel = labelEl?.textContent || 'تحميل المزيد';
 
+    const renderedSlugs = new Set<string>();
+    toolsGrid.querySelectorAll<HTMLElement>('[data-slug]').forEach((card) => {
+      const slug = card.getAttribute('data-slug');
+      if (slug) renderedSlugs.add(slug);
+    });
+
     let activePricing = 'all';
-    let displayedCount = initialCount;
+    let displayedCount = renderedSlugs.size || initialCount;
+    let lastRemaining = Math.max(
+      0,
+      parseInt(loadMoreBtn?.getAttribute('data-total') || String(displayedCount), 10) - displayedCount
+    );
     let requestId = 0;
 
-    const filterTools = (allTools: ToolFeedItem[]) => {
-      if (activePricing === 'all') return allTools;
-      return allTools.filter((t) => t.pricing === activePricing);
+    const filterTools = (allTools: ToolFeedItem[], pricingFilter = activePricing) => {
+      if (pricingFilter === 'all') return allTools;
+      return allTools.filter((t) => t.pricing === pricingFilter);
     };
 
-    const updateButtonState = (totalMatching: number) => {
+    const setActivePricingButton = (activeBtn: HTMLButtonElement) => {
+      pricingBtns.forEach((b) => {
+        b.classList.remove(...ACTIVE_PRICING_CLASSES);
+        b.classList.add(...INACTIVE_PRICING_CLASSES);
+        b.setAttribute('aria-pressed', 'false');
+      });
+      activeBtn.classList.remove(...INACTIVE_PRICING_CLASSES);
+      activeBtn.classList.add(...ACTIVE_PRICING_CLASSES);
+      activeBtn.setAttribute('aria-pressed', 'true');
+    };
+
+    const updateButtonState = (totalMatching: number, remainingOverride?: number) => {
       if (!loadMoreBtn) return;
-      const remaining = Math.max(0, totalMatching - displayedCount);
+      const remaining =
+        remainingOverride !== undefined ? Math.max(0, remainingOverride) : Math.max(0, totalMatching - displayedCount);
+      lastRemaining = remaining;
       loadMoreBtn.setAttribute('data-loaded', String(displayedCount));
       loadMoreBtn.setAttribute('data-total', String(totalMatching));
       if (countEl) {
@@ -396,18 +420,8 @@ const initialTools = sortedTools.slice(0, INITIAL_COUNT);
 
     pricingBtns.forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const pricing = btn.getAttribute('data-pricing') || 'all';
-        activePricing = pricing;
+        const requestedPricing = btn.getAttribute('data-pricing') || 'all';
         const reqId = ++requestId;
-
-        pricingBtns.forEach((b) => {
-          b.classList.remove(...ACTIVE_PRICING_CLASSES);
-          b.classList.add(...INACTIVE_PRICING_CLASSES);
-          b.setAttribute('aria-pressed', 'false');
-        });
-        btn.classList.remove(...INACTIVE_PRICING_CLASSES);
-        btn.classList.add(...ACTIVE_PRICING_CLASSES);
-        btn.setAttribute('aria-pressed', 'true');
 
         if (loadMoreBtn) {
           loadMoreBtn.disabled = true;
@@ -418,7 +432,7 @@ const initialTools = sortedTools.slice(0, INITIAL_COUNT);
           const allTools = await fetchToolsDataset(jsonUrl);
           if (reqId !== requestId) return;
 
-          const matching = filterTools(allTools);
+          const matching = filterTools(allTools, requestedPricing);
           const firstBatch = matching.slice(0, step);
           const nowMs = Date.now();
           const fragment = document.createDocumentFragment();
@@ -429,14 +443,19 @@ const initialTools = sortedTools.slice(0, INITIAL_COUNT);
             fragment.appendChild(card);
           });
 
+          activePricing = requestedPricing;
+          setActivePricingButton(btn);
           toolsGrid.replaceChildren(fragment);
+          renderedSlugs.clear();
+          firstBatch.forEach((tool) => renderedSlugs.add(tool.slug));
           displayedCount = firstBatch.length;
           renderEmptyState(matching.length === 0);
-          updateButtonState(matching.length);
+          updateButtonState(matching.length, Math.max(0, matching.length - firstBatch.length));
         } catch {
           if (reqId !== requestId) return;
           if (loadMoreBtn) {
             loadMoreBtn.disabled = false;
+            loadMoreBtn.style.display = lastRemaining > 0 ? '' : 'none';
             if (labelEl) labelEl.textContent = defaultLabel;
           }
           showErrorBanner('تعذر تحميل بيانات الأدوات. يرجى المحاولة مرة أخرى.');
@@ -447,15 +466,17 @@ const initialTools = sortedTools.slice(0, INITIAL_COUNT);
     if (loadMoreBtn) {
       loadMoreBtn.addEventListener('click', async () => {
         const reqId = ++requestId;
+        const requestedPricing = activePricing;
         loadMoreBtn.disabled = true;
         if (labelEl) labelEl.textContent = 'جاري التحميل...';
 
         try {
           const allTools = await fetchToolsDataset(jsonUrl);
-          if (reqId !== requestId) return;
+          if (reqId !== requestId || requestedPricing !== activePricing) return;
 
-          const matching = filterTools(allTools);
-          const nextBatch = matching.slice(displayedCount, displayedCount + step);
+          const matching = filterTools(allTools, requestedPricing);
+          const unseenMatching = matching.filter((tool) => !renderedSlugs.has(tool.slug));
+          const nextBatch = unseenMatching.slice(0, step);
           const nowMs = Date.now();
           const fragment = document.createDocumentFragment();
 
@@ -467,8 +488,10 @@ const initialTools = sortedTools.slice(0, INITIAL_COUNT);
 
           toolsGrid.querySelector('.feed-error-state')?.remove();
           toolsGrid.appendChild(fragment);
-          displayedCount += nextBatch.length;
-          updateButtonState(matching.length);
+          nextBatch.forEach((tool) => renderedSlugs.add(tool.slug));
+          displayedCount = renderedSlugs.size;
+          const remaining = Math.max(0, unseenMatching.length - nextBatch.length);
+          updateButtonState(displayedCount + remaining, remaining);
         } catch {
           if (reqId !== requestId) return;
           loadMoreBtn.disabled = false;

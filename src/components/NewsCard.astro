@@ -10,7 +10,7 @@ interface Props {
 const { news, featured = false } = Astro.props;
 const { title, summary, category, tags = [], sourceName, publishedAt, image, importance } = news.data;
 
-const canonicalTagMap = await getCanonicalTagMap(getCollection);
+const canonicalTagMap = await getCanonicalTagMap(getCollection, Astro.locals);
 const displayTags = canonicalizeTags(tags, canonicalTagMap, { onlyValid: false }).slice(0, 3);
 
 const pubTime = new Date(publishedAt);
@@ -57,6 +57,7 @@ const importanceLevel = importance || 3;
 
 <article
   class={`glass-card overflow-hidden flex flex-col group ${featured ? 'md:col-span-2 border-neon-cyan/30' : ''}`}
+  data-slug={news.slug}
   data-category={category}
   data-published-at={publishedIso}
 >
@@ -281,6 +282,7 @@ const importanceLevel = importance || 3;
   function createNewsCardElement(item: NewsFeedItem, featured = false, nowMs = Date.now()): HTMLElement {
     const article = document.createElement('article');
     article.className = `glass-card overflow-hidden flex flex-col group ${featured ? 'md:col-span-2 border-neon-cyan/30' : ''}`;
+    article.setAttribute('data-slug', item.slug);
     article.setAttribute('data-category', item.category);
     article.setAttribute('data-published-at', item.publishedAt);
 
@@ -490,19 +492,43 @@ const importanceLevel = importance || 3;
       );
       const loadMoreSel = feed.getAttribute('data-load-more') || '';
       const countSel = feed.getAttribute('data-count-el') || '';
+      const staticPaginationSel = feed.getAttribute('data-static-pagination') || '';
 
       const loadMoreBtn = loadMoreSel ? document.querySelector<HTMLButtonElement>(loadMoreSel) : null;
       const countEl = countSel ? document.querySelector<HTMLElement>(countSel) : null;
+      const staticPaginationEl = staticPaginationSel
+        ? document.querySelector<HTMLElement>(staticPaginationSel)
+        : null;
       const labelEl = loadMoreBtn?.querySelector<HTMLElement>('[data-load-more-label]') || null;
       const defaultLabel = labelEl?.textContent || 'تحميل المزيد';
 
+      const renderedSlugs = new Set<string>();
+      feed.querySelectorAll<HTMLElement>('article').forEach((card) => {
+        const slug = card.getAttribute('data-slug');
+        if (slug) renderedSlugs.add(slug);
+      });
+
       let activeCategory = fixedCategory || 'الكل';
-      let displayedCount = initialCount;
+      let displayedCount = renderedSlugs.size || initialCount;
+      let lastRemaining = Math.max(
+        0,
+        parseInt(loadMoreBtn?.getAttribute('data-total') || String(displayedCount), 10) - displayedCount
+      );
       let requestId = 0;
 
-      const updateButtonState = (totalMatching: number) => {
+      // Progressive enhancement: show interactive Load More and hide static fallback links once JS binds
+      if (loadMoreBtn) {
+        loadMoreBtn.style.display = lastRemaining > 0 ? '' : 'none';
+      }
+      if (staticPaginationEl) {
+        staticPaginationEl.style.display = 'none';
+      }
+
+      const updateButtonState = (totalMatching: number, remainingOverride?: number) => {
         if (!loadMoreBtn) return;
-        const remaining = Math.max(0, totalMatching - displayedCount);
+        const remaining =
+          remainingOverride !== undefined ? Math.max(0, remainingOverride) : Math.max(0, totalMatching - displayedCount);
+        lastRemaining = remaining;
         loadMoreBtn.setAttribute('data-loaded', String(displayedCount));
         loadMoreBtn.setAttribute('data-total', String(totalMatching));
         if (countEl) {
@@ -515,9 +541,9 @@ const importanceLevel = importance || 3;
         }
       };
 
-      const filterItems = (allItems: NewsFeedItem[]) => {
-        if (!activeCategory || activeCategory === 'الكل') return allItems;
-        return allItems.filter((item) => item.category === activeCategory);
+      const filterItems = (allItems: NewsFeedItem[], categoryFilter = activeCategory) => {
+        if (!categoryFilter || categoryFilter === 'الكل') return allItems;
+        return allItems.filter((item) => item.category === categoryFilter);
       };
 
       const showErrorBanner = (message: string) => {
@@ -548,15 +574,17 @@ const importanceLevel = importance || 3;
       if (loadMoreBtn) {
         loadMoreBtn.addEventListener('click', async () => {
           const reqId = ++requestId;
+          const requestedCategory = activeCategory;
           loadMoreBtn.disabled = true;
           if (labelEl) labelEl.textContent = 'جاري التحميل...';
 
           try {
             const allItems = await fetchNewsDataset(jsonUrl);
-            if (reqId !== requestId) return;
+            if (reqId !== requestId || requestedCategory !== activeCategory) return;
 
-            const matching = filterItems(allItems);
-            const nextBatch = matching.slice(displayedCount, displayedCount + step);
+            const matching = filterItems(allItems, requestedCategory);
+            const unseenMatching = matching.filter((item) => !renderedSlugs.has(item.slug));
+            const nextBatch = unseenMatching.slice(0, step);
             const nowMs = Date.now();
             const fragment = document.createDocumentFragment();
 
@@ -568,8 +596,10 @@ const importanceLevel = importance || 3;
 
             feed.querySelector('.feed-error-state')?.remove();
             feed.appendChild(fragment);
-            displayedCount += nextBatch.length;
-            updateButtonState(matching.length);
+            nextBatch.forEach((item) => renderedSlugs.add(item.slug));
+            displayedCount = renderedSlugs.size;
+            const remaining = Math.max(0, unseenMatching.length - nextBatch.length);
+            updateButtonState(displayedCount + remaining, remaining);
           } catch {
             if (reqId !== requestId) return;
             loadMoreBtn.disabled = false;
@@ -580,8 +610,8 @@ const importanceLevel = importance || 3;
       }
 
       feed.addEventListener('category-filter:change', async (event) => {
-        const category = (event as CustomEvent<{ category?: string }>).detail?.category || 'الكل';
-        activeCategory = category;
+        const detail = (event as CustomEvent<{ category?: string; commitUI?: () => void }>).detail;
+        const requestedCategory = detail?.category || 'الكل';
         const reqId = ++requestId;
 
         if (loadMoreBtn) {
@@ -593,26 +623,31 @@ const importanceLevel = importance || 3;
           const allItems = await fetchNewsDataset(jsonUrl);
           if (reqId !== requestId) return;
 
-          const matching = filterItems(allItems);
+          const matching = filterItems(allItems, requestedCategory);
           const firstBatch = matching.slice(0, step);
           const nowMs = Date.now();
           const fragment = document.createDocumentFragment();
 
           firstBatch.forEach((item, i) => {
-            const isFeatured = activeCategory === 'الكل' && i === 0;
+            const isFeatured = requestedCategory === 'الكل' && i === 0;
             const card = createNewsCardElement(item, isFeatured, nowMs);
             animateCardIn(card, i * 25);
             fragment.appendChild(card);
           });
 
+          activeCategory = requestedCategory;
+          detail?.commitUI?.();
           feed.replaceChildren(fragment);
+          renderedSlugs.clear();
+          firstBatch.forEach((item) => renderedSlugs.add(item.slug));
           displayedCount = firstBatch.length;
           renderEmptyState(matching.length === 0);
-          updateButtonState(matching.length);
+          updateButtonState(matching.length, Math.max(0, matching.length - firstBatch.length));
         } catch {
           if (reqId !== requestId) return;
           if (loadMoreBtn) {
             loadMoreBtn.disabled = false;
+            loadMoreBtn.style.display = lastRemaining > 0 ? '' : 'none';
             if (labelEl) labelEl.textContent = defaultLabel;
           }
           showErrorBanner('تعذر تحميل بيانات التصنيف. يرجى المحاولة مرة أخرى.');
