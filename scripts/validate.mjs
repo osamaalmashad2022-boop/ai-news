@@ -60,10 +60,28 @@ async function collectFiles(dir) {
   return results;
 }
 
+function validateTagList(tags, rel, errors, warnings) {
+  if (!Array.isArray(tags)) return;
+  const seenLower = new Set();
+  for (const tag of tags) {
+    if (typeof tag !== 'string' || !tag.trim() || /[/\\:?*"<>|]/.test(tag)) {
+      errors.push({ file: rel, error: `وسم غير صالح أو يحتوي على رموز مسارات محظورة: "${tag}"` });
+      continue;
+    }
+    const lower = tag.trim().toLowerCase();
+    if (seenLower.has(lower)) {
+      warnings.push({ file: rel, warning: `وسم مكرر بحالة أحرف مختلفة داخل نفس الملف: "${tag}"` });
+    } else {
+      seenLower.add(lower);
+    }
+  }
+}
+
 async function validateNews() {
   const newsDir = path.join(CONTENT_DIR, 'news');
   const files = await collectFiles(newsDir);
   const errors = [];
+  const warnings = [];
 
   for (const file of files) {
     const content = await fs.readFile(file, 'utf-8');
@@ -105,22 +123,17 @@ async function validateNews() {
     }
 
     // Tag validation
-    if (Array.isArray(fm.tags)) {
-      for (const tag of fm.tags) {
-        if (typeof tag !== 'string' || !tag.trim() || /[/\\:?*"<>|]/.test(tag)) {
-          errors.push({ file: rel, error: `وسم غير صالح أو يحتوي على رموز مسارات محظورة: "${tag}"` });
-        }
-      }
-    }
+    validateTagList(fm.tags, rel, errors, warnings);
   }
 
-  return { total: files.length, errors };
+  return { total: files.length, errors, warnings };
 }
 
 async function validateTools() {
   const toolsDir = path.join(CONTENT_DIR, 'tools');
   const files = await collectFiles(toolsDir);
   const errors = [];
+  const warnings = [];
   const seenNames = new Map();
   const seenCanonicalKeys = new Map();
   const seenPhSlugs = new Map();
@@ -223,16 +236,10 @@ async function validateTools() {
     }
 
     // Tag validation
-    if (Array.isArray(fm.tags)) {
-      for (const tag of fm.tags) {
-        if (typeof tag !== 'string' || !tag.trim() || /[/\\:?*"<>|]/.test(tag)) {
-          errors.push({ file: rel, error: `وسم غير صالح أو يحتوي على رموز مسارات محظورة: "${tag}"` });
-        }
-      }
-    }
+    validateTagList(fm.tags, rel, errors, warnings);
   }
 
-  return { total: files.length, errors };
+  return { total: files.length, errors, warnings };
 }
 
 async function main() {
@@ -261,6 +268,15 @@ async function main() {
     console.log(`   ❌ ${toolsResult.errors.length} خطأ:\n`);
     for (const err of toolsResult.errors) {
       console.log(`   • ${err.file}: ${err.error}`);
+    }
+    console.log('');
+  }
+
+  const allWarnings = [...newsResult.warnings, ...toolsResult.warnings];
+  if (allWarnings.length > 0) {
+    console.log(`⚠️ تحذيرات الوسوم (${allWarnings.length}):`);
+    for (const w of allWarnings) {
+      console.log(`   • ${w.file}: ${w.warning}`);
     }
     console.log('');
   }

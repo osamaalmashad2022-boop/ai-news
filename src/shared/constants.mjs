@@ -242,3 +242,224 @@ export function isOfficialToolUrl(url) {
     return false;
   }
 }
+
+// ─── Tag Normalization Helpers ──────────────────────────────────────
+export const CANONICAL_TAG_PHRASES = {
+  'ai': 'AI',
+  'open source': 'Open Source',
+  'open-source': 'Open-Source',
+  'open-weight': 'Open-Weight',
+  'google deepmind': 'Google DeepMind',
+  'hugging face': 'Hugging Face',
+  'mistral ai': 'Mistral AI',
+  'eu ai act': 'EU AI Act',
+  'us government': 'US Government',
+  'us senate': 'US Senate',
+  'product hunt': 'Product Hunt',
+  'mac mini': 'Mac Mini',
+  'swe-bench': 'SWE-bench',
+  'character.ai': 'Character.AI',
+  'z.ai': 'Z.ai',
+  'e-commerce': 'E-Commerce',
+  'e-readers': 'E-Readers',
+  'real-time ai': 'Real-Time AI',
+  'speech-to-speech': 'Speech-to-Speech',
+  'speech to text': 'Speech to Text',
+  'text to speech': 'Text to Speech',
+  'future of work': 'Future of Work',
+  '3d vision': '3D Vision',
+  'dsx pod': 'DSX Pod',
+};
+
+export const CANONICAL_TAG_WORDS = {
+  ai: 'AI',
+  api: 'API',
+  apis: 'APIs',
+  llm: 'LLM',
+  llms: 'LLMs',
+  nlp: 'NLP',
+  tts: 'TTS',
+  stt: 'STT',
+  asr: 'ASR',
+  rag: 'RAG',
+  mcp: 'MCP',
+  cli: 'CLI',
+  sdk: 'SDK',
+  ide: 'IDE',
+  ui: 'UI',
+  ux: 'UX',
+  gpu: 'GPU',
+  gpus: 'GPUs',
+  cpu: 'CPU',
+  tpu: 'TPU',
+  npu: 'NPU',
+  agi: 'AGI',
+  vlm: 'VLM',
+  moe: 'MoE',
+  gnn: 'GNN',
+  pqc: 'PQC',
+  nsa: 'NSA',
+  aisi: 'AISI',
+  un: 'UN',
+  eu: 'EU',
+  us: 'US',
+  uk: 'UK',
+  ml: 'ML',
+  dl: 'DL',
+  cv: 'CV',
+  ar: 'AR',
+  vr: 'VR',
+  xr: 'XR',
+  '2d': '2D',
+  '3d': '3D',
+  '4k': '4K',
+  iot: 'IoT',
+  os: 'OS',
+  oss: 'OSS',
+  sql: 'SQL',
+  html: 'HTML',
+  css: 'CSS',
+  json: 'JSON',
+  xml: 'XML',
+  http: 'HTTP',
+  https: 'HTTPS',
+  ssh: 'SSH',
+  vpn: 'VPN',
+  b2b: 'B2B',
+  b2c: 'B2C',
+  ceo: 'CEO',
+  cto: 'CTO',
+  ipo: 'IPO',
+  vc: 'VC',
+  gdpr: 'GDPR',
+  crispr: 'CRISPR',
+  osmo: 'OSMO',
+  cta: 'CTA',
+  sota: 'SOTA',
+  cuda: 'CUDA',
+  gpt: 'GPT',
+  ai2: 'AI2',
+  nvidia: 'NVIDIA',
+  openai: 'OpenAI',
+  chatgpt: 'ChatGPT',
+  deepseek: 'DeepSeek',
+  deepmind: 'DeepMind',
+  bytedance: 'ByteDance',
+  seedance: 'Seedance',
+  genspark: 'GenSpark',
+  elevenlabs: 'ElevenLabs',
+  huggingface: 'HuggingFace',
+  github: 'GitHub',
+  gitlab: 'GitLab',
+  youtube: 'YouTube',
+  linkedin: 'LinkedIn',
+  wordpress: 'WordPress',
+  typescript: 'TypeScript',
+  javascript: 'JavaScript',
+  pytorch: 'PyTorch',
+  tensorflow: 'TensorFlow',
+  langchain: 'LangChain',
+  llamaindex: 'LlamaIndex',
+  macos: 'macOS',
+  ios: 'iOS',
+  devops: 'DevOps',
+  fintech: 'FinTech',
+  saas: 'SaaS',
+  webgpu: 'WebGPU',
+  artex: 'Artex',
+  qwen4: 'Qwen4',
+};
+
+const LOWERCASE_TAG_CONNECTORS = new Set([
+  'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'into',
+  'of', 'on', 'or', 'the', 'to', 'via', 'vs', 'with',
+]);
+
+function normalizeSingleTagToken(token, isFirstToken) {
+  if (!token) return '';
+  const lower = token.toLowerCase();
+
+  if (CANONICAL_TAG_WORDS[lower]) {
+    return CANONICAL_TAG_WORDS[lower];
+  }
+
+  // Handle hyphenated sub-tokens (e.g. "open-source", "speech-to-speech", "gpt-5")
+  if (token.includes('-')) {
+    const parts = token.split('-').filter(Boolean);
+    if (parts.length > 0) {
+      return parts
+        .map((part, idx) => normalizeSingleTagToken(part, isFirstToken && idx === 0))
+        .join('-');
+    }
+  }
+
+  if (!isFirstToken && LOWERCASE_TAG_CONNECTORS.has(lower)) {
+    return lower;
+  }
+
+  // Preserve dotted domain/product names if mixed case is known, else Title Case first char
+  if (lower.includes('.')) {
+    const dotParts = lower.split('.');
+    return dotParts
+      .map((p, idx) => (idx === 0 ? p.charAt(0).toUpperCase() + p.slice(1) : p))
+      .join('.');
+  }
+
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
+/**
+ * Normalize a single tag cleanly while stripping filesystem-unsafe chars
+ * and unifying English casing variants (e.g. "ai" -> "AI", "Nvidia" -> "NVIDIA").
+ */
+export function normalizeTag(tag) {
+  if (typeof tag !== 'string') return '';
+  const cleaned = tag
+    .replace(/[/\\:?*"<>|]/g, '-')
+    .replace(/^#+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!cleaned) return '';
+
+  const lower = cleaned.toLowerCase();
+  if (CANONICAL_TAG_PHRASES[lower]) {
+    return CANONICAL_TAG_PHRASES[lower];
+  }
+
+  // Keep Arabic tags intact (no Latin case folding needed)
+  if (/[\u0600-\u06FF]/.test(cleaned) && !/[A-Za-z]/.test(cleaned)) {
+    return cleaned;
+  }
+
+  const words = cleaned.split(' ');
+  return words
+    .map((word, index) => {
+      // Preserve Arabic segments inside mixed Arabic+Latin tags
+      if (/[\u0600-\u06FF]/.test(word) && !/[A-Za-z]/.test(word)) {
+        return word;
+      }
+      return normalizeSingleTagToken(word, index === 0);
+    })
+    .join(' ');
+}
+
+/**
+ * Normalize an array of tags and remove case-insensitive duplicates.
+ */
+export function normalizeTags(tags) {
+  if (!Array.isArray(tags)) return [];
+  const seen = new Set();
+  const result = [];
+
+  for (const raw of tags) {
+    const normalized = normalizeTag(raw);
+    if (!normalized) continue;
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(normalized);
+  }
+
+  return result;
+}
